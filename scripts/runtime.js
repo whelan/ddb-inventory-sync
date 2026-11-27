@@ -334,6 +334,23 @@ const api = {
     indexPromise = null;
   },
 
+  /** Read-only view of a mapped character (or the party carrier) on D&D Beyond. Writes nothing. */
+  async readCharacter(characterId) {
+    const id = Number(characterId);
+    const mapped = game.actors.filter((a) => targetFor(a)?.characterId === id).length > 0;
+    if (!mapped) throw new Error(`${characterId} is not a mapped character`);
+    const json = await engine._send(id, 'read');
+    const d = json?.data ?? {};
+    return {
+      characterId: id,
+      name: d.name ?? null,
+      campaignId: d.campaignId ?? null,
+      currencies: d.currencies ?? null,
+      inventory: (d.inventory ?? []).map((r) => ({ id: r.id, name: r.name, quantity: r.quantity, definitionId: r.definitionId ?? null, containerEntityId: r.containerEntityId ?? null })),
+      customItems: (d.customItems ?? []).map((c) => ({ id: c.id, name: c.name, quantity: c.quantity }))
+    };
+  },
+
   /** Check settings, proxy, cookies, mappings and the party — writes nothing. */
   async diagnose({ chat = true } = {}) {
     const report = await runDiagnostics(diagnosticsContext());

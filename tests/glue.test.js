@@ -64,6 +64,17 @@ beforeEach(async () => {
   F.chat.length = 0;
 });
 
+test('readCharacter: read-only view of a mapped character (rows, custom items, coins), no writes, no cookie', async () => {
+  const before = writes().length;
+  const r = await api.readCharacter(111);
+  assert.equal(r.characterId, 111);
+  assert.ok(Array.isArray(r.inventory) && Array.isArray(r.customItems));
+  assert.ok(r.currencies);
+  assert.equal(writes().length, before);
+  assert.ok(!JSON.stringify(r).includes('COBALT'));
+  await assert.rejects(api.readCharacter(424242), /not a mapped character/);
+});
+
 test('merchant purchase: potion arrives, gold leaves, then the stack grows and is sold', async () => {
   const pc = game.actors.get('pc1');
   const item = await pc.createItem(potion(1));
