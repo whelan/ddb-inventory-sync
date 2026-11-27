@@ -39,7 +39,7 @@ import { invertMapping, resolveTarget } from './core/targets.js';
 import { ProxyClient } from './core/client.js';
 import { linkRows, looksLikeImport } from './core/linker.js';
 import { runDiagnostics, runSelfTest, renderReport } from './core/selftest.js';
-import { runScenarios } from './core/scenarios.js';
+import { runScenarios, TEST_NAMES } from './core/scenarios.js';
 import { registerSettings, setting, foreignSetting } from './settings.js';
 
 const LOG_SIZE = 300;
@@ -367,6 +367,28 @@ const api = {
     const left = after.customItems.filter((ci) => TEST_CUSTOM_NAMES.has(ci.name)).concat(after.inventory.filter((r) => TEST_CUSTOM_NAMES.has(r.name)));
     if (removed.length) log('info', `Removed test custom items from #${before.characterId}: ${removed.map((r) => `${r.name} (${r.customItemId})`).join(', ')}`);
     return { removed, left };
+  },
+
+  /**
+   * Remove the given rows from a mapped character, but only rows named like the scenarios' test
+   * items (Potion of Healing, Torch, Dagger, …): for leftovers a failed test cleanup reported by id.
+   */
+  async removeTestRows(characterId, rowIds = []) {
+    const before = await api.readCharacter(characterId);
+    const out = { removed: [], refused: [] };
+    for (const id of rowIds.map(Number)) {
+      const row = before.inventory.find((r) => r.id === id);
+      if (!row || !TEST_NAMES.has(row.name)) {
+        out.refused.push({ id, reason: row ? `"${row.name}" is not a test item` : 'no such row' });
+        continue;
+      }
+      if (Number.isInteger(row.customItemId)) await engine._send(before.characterId, 'customItemRemove', { id: row.customItemId, mappingId: row.id });
+      else await engine._send(before.characterId, 'remove', { id: row.id, removeContainerContents: false });
+      out.removed.push({ id, name: row.name });
+    }
+    if (out.removed.length) log('info', `Removed test rows from #${before.characterId}: ${out.removed.map((r) => `${r.name} #${r.id}`).join(', ')}`);
+    out.left = (await api.readCharacter(characterId)).inventory.filter((r) => rowIds.map(Number).includes(r.id));
+    return out;
   },
 
   /** Read-only view of a mapped character (or the party carrier) on D&D Beyond. Writes nothing. */

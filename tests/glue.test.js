@@ -90,6 +90,18 @@ test('removeTestCustomItems: deletes only the test custom items, leaves real one
   await assert.rejects(api.removeTestCustomItems(424242), /not a mapped character/);
 });
 
+test('removeTestRows: removes the named test rows only', async () => {
+  const before = ddb(111).inventory.length;
+  ddb(111).inventory.push({ id: 91001, definitionId: 0, name: 'Torch', quantity: 2, entityTypeId: 1439493548, containerEntityId: 111 });
+  ddb(111).inventory.push({ id: 91002, definitionId: 0, name: 'Rope, Hempen (50 feet)', quantity: 1, entityTypeId: 1439493548, containerEntityId: 111 });
+  const out = await api.removeTestRows(111, [91001, 91002, 91003]);
+  assert.deepEqual(out.removed.map((r) => r.id), [91001]);
+  assert.deepEqual(out.refused.map((r) => r.id), [91002, 91003]);
+  assert.ok(ddb(111).inventory.some((r) => r.id === 91002), 'a real item stays');
+  ddb(111).inventory = ddb(111).inventory.filter((r) => r.id !== 91002);
+  assert.equal(ddb(111).inventory.length, before);
+});
+
 test('merchant purchase: potion arrives, gold leaves, then the stack grows and is sold', async () => {
   const pc = game.actors.get('pc1');
   const item = await pc.createItem(potion(1));

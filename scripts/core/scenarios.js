@@ -24,7 +24,7 @@ export const SCENARIO_ITEMS = {
   torch: { name: 'Torch', type: 'consumable', system: { quantity: 3, price: { value: 1, denomination: 'cp' } } },
   trinket: { name: 'DDB Sync Test Trinket', type: 'loot', system: { quantity: 1, price: { value: 1, denomination: 'gp' }, description: { value: '<p>Created by the DDB Inventory Sync scenario test.</p>' } } }
 };
-const TEST_NAMES = new Set(Object.values(SCENARIO_ITEMS).map((i) => i.name));
+export const TEST_NAMES = new Set(Object.values(SCENARIO_ITEMS).map((i) => i.name));
 
 /**
  * @param {object} args  { actor?, otherActor?, live?, only?: string[], keep?: boolean }
