@@ -94,6 +94,7 @@ const client = new ProxyClient({
 
 // --- Row ids: Foundry item uuid -> D&D Beyond inventory row ---------------------
 const memory = new Map(); // uuid -> { ddbId } | null (null: known to have no row yet)
+const customMemory = new Map(); // uuid -> customItems id | null (null: a copy's flag is not its own)
 const storedId = (item) => item?.getFlag?.(MODULE_ID, 'ddbId') ?? item?.flags?.ddbimporter?.id ?? null;
 const ids = {
   get(uuid) {
@@ -112,11 +113,24 @@ const ids = {
   release(uuid) {
     memory.delete(uuid);
   },
-  /** No known row: forget it and clear the stored flag (0, so DDB Importer's id is not used either). */
+  /** No known row: forget it and clear the stored flags (0, so DDB Importer's id is not used either). */
   async unlink(uuid) {
     memory.delete(uuid);
+    customMemory.set(uuid, null);
     const item = fromUuidSync(uuid);
-    if (item && storedId(item)) await item.update({ [`flags.${MODULE_ID}.ddbId`]: 0 }, { [SKIP_OPTION]: { skip: true } });
+    if (item && (storedId(item) || item.getFlag?.(MODULE_ID, 'ddbCustomId'))) {
+      await item.update({ [`flags.${MODULE_ID}.ddbId`]: 0, [`flags.${MODULE_ID}.ddbCustomId`]: 0 }, { [SKIP_OPTION]: { skip: true } });
+    }
+  },
+  /** A custom item's id in D&D Beyond's customItems (needed to delete it). */
+  customOf(uuid) {
+    if (customMemory.has(uuid)) return customMemory.get(uuid);
+    return fromUuidSync(uuid)?.getFlag?.(MODULE_ID, 'ddbCustomId') || null;
+  },
+  async setCustom(uuid, customId) {
+    customMemory.set(uuid, customId || null);
+    const item = fromUuidSync(uuid);
+    if (item) await item.update({ [`flags.${MODULE_ID}.ddbCustomId`]: customId || 0 }, { [SKIP_OPTION]: { skip: true } });
   },
   knownMissing(uuid) {
     return memory.has(uuid) && memory.get(uuid) === null;
@@ -224,8 +238,9 @@ function registerHooks() {
     quantities.set(item.uuid, quantityOf(item));
     if (!enabled() || skipped(options)) return;
     const target = targetFor(item.parent);
-    // A copy made by a transfer carries the source's row id; it gets its own row.
+    // A copy made by a transfer carries the source's row id (and custom item id); it gets its own.
     memory.set(item.uuid, null);
+    customMemory.set(item.uuid, null);
     pendingCreates.add(item.uuid);
     batch(
       'create',
@@ -277,6 +292,7 @@ function registerHooks() {
       const ddbId = storedId(item);
       memory.set(item.uuid, ddbId ? { ddbId } : null);
     }
+    if (!customMemory.has(item.uuid)) customMemory.set(item.uuid, item.getFlag?.(MODULE_ID, 'ddbCustomId') || null);
     const data = item.toObject(false);
     batch('delete', item.parent, data, () => queue.push({ ...op, itemId: item.uuid }));
   });
@@ -346,7 +362,7 @@ const api = {
       name: d.name ?? null,
       campaignId: d.campaignId ?? null,
       currencies: d.currencies ?? null,
-      inventory: (d.inventory ?? []).map((r) => ({ id: r.id, name: r.name, quantity: r.quantity, definitionId: r.definitionId ?? null, containerEntityId: r.containerEntityId ?? null })),
+      inventory: (d.inventory ?? []).map((r) => ({ id: r.id, name: r.name, quantity: r.quantity, definitionId: r.definitionId ?? null, customItemId: r.customItemId ?? null, containerEntityId: r.containerEntityId ?? null })),
       customItems: (d.customItems ?? []).map((c) => ({ id: c.id, name: c.name, quantity: c.quantity }))
     };
   },

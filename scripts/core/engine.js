@@ -46,6 +46,14 @@ export function pickAddedRow(rows, definition) {
   return rows[rows.length - 1];
 }
 
+/** A custom item's id in customItems (what customItemRemove needs): the proxy's read gives it, an add answer has it as definition.id. */
+export function customIdOfRow(row) {
+  if (!row) return null;
+  if (Number.isInteger(row.customItemId)) return row.customItemId;
+  if (!row.definitionId && Number.isInteger(row.definition?.id)) return row.definition.id;
+  return null;
+}
+
 const TRANSIENT = new Set([408, 425, 429, 500, 502, 503, 504]);
 
 export class SyncError extends Error {
@@ -220,6 +228,7 @@ export class SyncEngine {
     }
     if (row && Number.isInteger(row.id)) {
       await this.ids.set(op.itemId, row.id);
+      if (!op.definition) await this.ids.setCustom?.(op.itemId, customIdOfRow(row));
       this.log('info', `Added ${op.quantity}× ${op.name}${op.definition ? '' : ' (custom)'} → #${row.id}`, op);
       await this._verifyRow(op, row.id, { quantity: op.quantity });
     } else {
@@ -279,8 +288,18 @@ export class SyncEngine {
       this.log('info', `${op.name}: ${op.quantity} left Foundry, ${remaining} stay on D&D Beyond`, op);
       return this._verifyRow(op, row.id, { quantity: remaining });
     }
+    // A custom item is a definition plus a row: removing only the row makes D&D Beyond show it again
+    // (seen live), so delete the custom item the way the sheet does (CUSTOM_ITEM_DESTROY).
+    const customId = customIdOfRow(row) ?? this.ids.customOf?.(op.itemId) ?? null;
     try {
-      await this._call(op, 'remove', { id: row.id, removeContainerContents: false });
+      if (customId) {
+        const container = this._container(op);
+        await this._call(op, 'customItemRemove', {
+          id: customId,
+          mappingId: row.id,
+          ...(container.containerEntityTypeId === ENTITY_TYPES.CAMPAIGN ? { partyId: container.containerEntityId } : {})
+        });
+      } else await this._call(op, 'remove', { id: row.id, removeContainerContents: false });
     } catch (err) {
       if (err.ddbStatus !== 404) throw err;
     }

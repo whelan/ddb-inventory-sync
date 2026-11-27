@@ -62,7 +62,7 @@ test('the module installs the test macro', () => {
 });
 
 test('every Item Piles scenario passes and D&D Beyond is back where it was', async () => {
-  const before = JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies });
+  const before = JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies, custom: mock.state.characters.get(111).customItems });
   const report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena' });
   assert.deepEqual(failures(report), [], JSON.stringify(report.steps, null, 1));
   assert.equal(report.ok, true);
@@ -71,7 +71,7 @@ test('every Item Piles scenario passes and D&D Beyond is back where it was', asy
   for (const expected of ['Merchant: buy a Potion of Healing', 'Merchant: sell one back', 'Loot pile: take everything (torches + a custom item)', 'Give the Dagger to Ismark', 'Party inventory on D&D Beyond', 'Player edits on D&D Beyond, then buys in Foundry', 'Cleanup: D&D Beyond back to where it was']) {
     assert.ok(names.includes(expected), `ran "${expected}"`);
   }
-  assert.equal(JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies }), before);
+  assert.equal(JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies, custom: mock.state.characters.get(111).customItems }), before);
   assert.equal(game.actors.find((a) => a.name === 'DDB Sync Test Merchant'), undefined, 'fixtures deleted');
   assert.match(F.chat.at(-1).content, /scenarios \(mock\)/);
 });

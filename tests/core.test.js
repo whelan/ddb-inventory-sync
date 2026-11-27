@@ -255,6 +255,7 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
         if (i === -1) return { success: false, ddbStatus: 404, message: 'Item not found' };
         ddb.rows.splice(i, 1);
       }
+      if (op === 'customItemRemove') ddb.rows = ddb.rows.filter((r) => r.customItemId !== payload.id && r.id !== payload.mappingId);
       if (op === 'equipped') ddb.rows.find((r) => r.id === payload.id).equipped = payload.value;
       if (op === 'currency') for (const c of ['cp', 'sp', 'ep', 'gp', 'pp']) if (payload[c] !== undefined) ddb.currencies[c] = payload[c];
       return { success: true, data: {} };
@@ -262,6 +263,7 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
   };
   client.read = (id) => client.call(id, 'read');
   const missing = new Set();
+  const customs = new Map();
   const ids = {
     get: (k) => (store.has(k) ? { ddbId: store.get(k) } : null),
     set: async (k, v) => {
@@ -276,7 +278,10 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
     unlink: async (k) => {
       store.delete(k);
       missing.delete(k);
+      customs.delete(k);
     },
+    customOf: (k) => customs.get(k) ?? null,
+    setCustom: async (k, v) => customs.set(k, v),
     knownMissing: (k) => missing.has(k),
     isClaimed: (id, op) => [...store.entries()].some(([k, v]) => v === id && k !== op.itemId)
   };
@@ -415,6 +420,19 @@ test('engine add to the party without a row id drops a copied stale id; a later 
   await engine.run({ kind: 'remove', itemId: 'i1', name: 'Rope', characterId: 111, scope: 'party', quantity: 2 });
   assert.equal(calls.filter((c) => c.op === 'remove').length, 0, 'no remove sent to a stale id');
   assert.ok(logs.some(([l, m]) => l === 'warn' && /left the party.*by hand/.test(m)), JSON.stringify(logs));
+});
+
+test('engine remove of a custom item deletes the custom item (CUSTOM_ITEM_DESTROY), not just its row', async () => {
+  const { engine, writes, store } = fakeDeps({ rows: [{ id: 77, definitionId: 0, customItemId: 3700, name: 'Bell', quantity: 1 }] });
+  store.set('c1', 77);
+  await engine.run({ kind: 'remove', itemId: 'c1', name: 'Bell', characterId: 111, scope: 'character', quantity: 1 });
+  assert.deepEqual(writes().map((w) => [w.op, w.payload]), [['customItemRemove', { id: 3700, mappingId: 77 }]]);
+  // party: no read; the custom id stored at add time is used, with partyId
+  const p = fakeDeps();
+  p.store.set('c2', 88);
+  await p.engine.ids.setCustom('c2', 3800);
+  await p.engine.run({ kind: 'remove', itemId: 'c2', name: 'Bell', characterId: 111, scope: 'party', quantity: 1, container: PARTY.container });
+  assert.deepEqual(p.writes().map((w) => [w.op, w.payload]), [['customItemRemove', { id: 3800, mappingId: 88, partyId: 999 }]]);
 });
 
 test('engine currency: delta applied to D&D Beyond coins, never below 0; party is absolute', async () => {

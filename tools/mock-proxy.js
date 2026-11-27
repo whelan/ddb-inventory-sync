@@ -45,6 +45,7 @@ export function createMockProxy({ cobalt = null, campaignId = 999, characters = 
   const reset = () => {
     Object.assign(state, {
       nextRowId: state.nextRowId ?? 1000, // row ids stay unique across resets, as on D&D Beyond
+      nextCustomId: state.nextCustomId ?? 37680000,
       characters: new Map(),
       party: new Map(),
       calls: [],
@@ -92,6 +93,12 @@ export function createMockProxy({ cobalt = null, campaignId = 999, characters = 
       name: definition?.name ?? name,
       custom: !definition
     };
+    if (!definition) {
+      // Like D&D Beyond: a custom item is a definition in customItems plus a row that points at it.
+      row.customItemId = state.nextCustomId++;
+      row.definition = { id: row.customItemId, name };
+      c.customItems.push({ id: row.customItemId, name, quantity });
+    }
     (toParty ? partyOf(c.campaignId).inventory : c.inventory).push(row);
     return row;
   }
@@ -119,7 +126,7 @@ export function createMockProxy({ cobalt = null, campaignId = 999, characters = 
           name: c.name,
           currencies: { ...c.currencies },
           campaignId: c.campaignId,
-          inventory: c.inventory.map(({ custom, ...r }) => ({ ...r })),
+          inventory: c.inventory.map(({ custom, definition, ...r }) => ({ ...r, customItemId: r.customItemId ?? null })),
           customItems: c.customItems
         });
       case 'add': {
@@ -144,6 +151,17 @@ export function createMockProxy({ cobalt = null, campaignId = 999, characters = 
         const hit = findRow(c, Number(p.id));
         if (!hit) return fail(404, 'Item not found');
         hit.list.splice(hit.list.indexOf(hit.row), 1);
+        // Seen live: removing only the row of a custom item that still exists brings a new row back.
+        const def = hit.row.customItemId && c.customItems.find((ci) => ci.id === hit.row.customItemId);
+        if (def) hit.list.push({ ...hit.row, id: state.nextRowId++ });
+        return ok();
+      }
+      case 'customItemRemove': {
+        const id = Number(p.id);
+        const i = c.customItems.findIndex((ci) => ci.id === id);
+        if (i === -1) return fail(404, 'Custom item not found');
+        c.customItems.splice(i, 1);
+        for (const list of [c.inventory, partyOf(c.campaignId).inventory]) for (const r of [...list]) if (r.customItemId === id) list.splice(list.indexOf(r), 1);
         return ok();
       }
       case 'quantity':
