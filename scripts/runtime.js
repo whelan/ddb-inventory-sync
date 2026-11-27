@@ -420,7 +420,13 @@ const TEST_MACRO_BODY = `// Plays merchant, loot, give, party and coin scenarios
 // synced test character and checks D&D Beyond after each step (see TESTING.md).
 // From a local Claude: foundry-mcp-bridge run_macro { name: "${TEST_MACRO}", args: { actor: "<name>" } }
 // Args: actor, otherActor, live (needed against a real proxy), only: ["buy","sell","loot","use","playerEdit","give","party"], keep, configure: { proxyUrl, enabled, dryRun, currencyMode }
-return await game.modules.get('ddb-inventory-sync').api.runScenarios(scope ?? {});
+// Foundry 14 binds actor/token/character as parameters and leaves them out of scope,
+// so run_macro's { actor: "<name>" } is put back here (names only, never a selected token's actor).
+const __ddbArgs = { ...(scope ?? {}) };
+for (const [k, v] of Object.entries({ actor: typeof actor === 'undefined' ? undefined : actor, token: typeof token === 'undefined' ? undefined : token, character: typeof character === 'undefined' ? undefined : character })) {
+  if (__ddbArgs[k] === undefined && typeof v === 'string') __ddbArgs[k] = v;
+}
+return await game.modules.get('ddb-inventory-sync').api.runScenarios(__ddbArgs);
 `;
 
 const proxyBase = () => (setting('proxyUrl') || foreignSetting('ddb-sync', 'proxyUrl') || '').replace(/\/+$/, '');

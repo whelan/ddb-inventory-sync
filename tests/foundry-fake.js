@@ -140,9 +140,14 @@ export function installFoundry() {
     async update(changes) {
       Object.assign(this, changes);
     }
+    // Like Foundry 14: speaker/actor/token/character are named parameters bound
+    // from the caller, and they are removed from `scope` (run_macro's args
+    // { actor: "Name" } only reach the body as the `actor` variable).
     async execute(scope = {}) {
-      const fn = new (Object.getPrototypeOf(async function () {}).constructor)('scope', this.command);
-      return fn(scope);
+      const { speaker = null, actor = null, token = null, character = null, ...rest } = scope;
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      const fn = new AsyncFunction('speaker', 'actor', 'token', 'character', 'scope', this.command);
+      return fn.call(this, speaker, actor, token, character, rest);
     }
     static async create(data) {
       const m = new Macro(data);

@@ -113,6 +113,13 @@ test('refuses: dry run on, leftovers on the character', async () => {
   await leftover.delete({ [MODULE_ID]: { skip: true } });
 });
 
+test('the actor named in run_macro args is the one tested (Foundry 14 keeps `actor` out of scope)', async () => {
+  const report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ismark', otherActor: 'Ireena', only: [], chat: false });
+  const pre = report.steps.find((s) => s.name === 'Preflight');
+  assert.match(pre.detail, /test character Ismark/, pre.detail);
+  assert.match(pre.detail, /other Ireena/, pre.detail);
+});
+
 test('refuses a real proxy unless live: true and an actor are given', async () => {
   const real = http.createServer((req, res) => {
     res.writeHead(req.url === '/ping' ? 200 : 404, { 'Access-Control-Allow-Origin': '*' });

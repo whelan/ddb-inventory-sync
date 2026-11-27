@@ -25,7 +25,13 @@ const DEV_MACRO_BODY = `// Dev control for DDB Inventory Sync, for a local Claud
 // configure: { module: { proxyUrl, enabled, dryRun, currencyMode, verifyWrites, partyActorId, partyCampaignId, partyCarrierCharacterId, devRuntimeUrl },
 //              ddbSync: { proxyUrl, campaignId, mapping: { "<ddbCharacterId>": "<actor name or id>" } } }
 // module.cobalt accepts only "MOCK" (for the mock) or "" — real cookies are entered by Lars.
-return await game.modules.get('ddb-inventory-sync').dev(scope ?? {});
+// Foundry 14 binds actor/token/character as parameters and leaves them out of scope,
+// so run_macro's { actor: "<name>" } is put back here (names only, never a selected token's actor).
+const __ddbArgs = { ...(scope ?? {}) };
+for (const [k, v] of Object.entries({ actor: typeof actor === 'undefined' ? undefined : actor, token: typeof token === 'undefined' ? undefined : token, character: typeof character === 'undefined' ? undefined : character })) {
+  if (__ddbArgs[k] === undefined && typeof v === 'string') __ddbArgs[k] = v;
+}
+return await game.modules.get('ddb-inventory-sync').dev(__ddbArgs);
 `;
 
 let current = null; // { api, stop }
