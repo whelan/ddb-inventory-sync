@@ -75,7 +75,13 @@ export async function runScenarios(args = {}, deps) {
 
   const want = (key) => !args.only || args.only.includes(key);
   const fixtures = [];
-  const ddbBase = await deps.readDdb(pcTarget.characterId);
+  let ddbBase;
+  try {
+    ddbBase = await deps.readDdb(pcTarget.characterId);
+  } catch (err) {
+    out('Preflight', 'fail', `${err.message} — nothing was changed`);
+    return result({ mode, character: pc.name, log: deps.recentLog() });
+  }
   const foundryBase = purse(pc.system?.currency);
   let failedBefore = deps.failed().length;
 

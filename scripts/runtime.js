@@ -446,9 +446,16 @@ async function settle() {
 }
 
 function scenarioDeps() {
+  // Through the engine's transport, so the runner's own checks get the same
+  // retries on network errors, 429 and 5xx as the sync itself (EDGE-CASES).
   const readDdb = async (characterId) => {
-    const json = await client.read(characterId);
-    if (!json?.success) throw new Error(`D&D Beyond read failed: ${json?.message ?? json?.ddbStatus ?? '?'}`);
+    let json;
+    try {
+      json = await engine._send(characterId, 'read');
+    } catch (err) {
+      throw new Error(`D&D Beyond read failed: ${err.message}`);
+    }
+    if (!json?.success || !Array.isArray(json.data?.inventory)) throw new Error(`D&D Beyond read failed: ${json?.message ?? json?.ddbStatus ?? 'no inventory'}`);
     return json.data;
   };
   return {

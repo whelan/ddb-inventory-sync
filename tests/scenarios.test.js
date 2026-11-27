@@ -120,6 +120,31 @@ test('the actor named in run_macro args is the one tested (Foundry 14 keeps `act
   assert.match(pre.detail, /other Ireena/, pre.detail);
 });
 
+test('the runner retries its own D&D Beyond reads on a transient 503 (fault matrix: 503 ×2 → all green)', async () => {
+  mock.state.failures.push({ status: 503, count: 2, op: 'read' });
+  let report;
+  try {
+    report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena', only: ['loot'], chat: false });
+  } finally {
+    mock.state.failures.length = 0;
+  }
+  assert.deepEqual(failures(report), [], JSON.stringify(report.steps, null, 1));
+  assert.equal(report.ok, true);
+});
+
+test('a baseline read that keeps failing is a Preflight ❌, not an exception out of the macro', async () => {
+  mock.state.failures.push({ status: 400, count: 1, op: 'read' });
+  let report;
+  try {
+    report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena', only: ['loot'], chat: false });
+  } finally {
+    mock.state.failures.length = 0;
+  }
+  assert.equal(report.ok, false);
+  assert.equal(failures(report)[0].name, 'Preflight');
+  assert.match(failures(report)[0].detail, /D&D Beyond read failed/);
+});
+
 test('refuses a real proxy unless live: true and an actor are given', async () => {
   const real = http.createServer((req, res) => {
     res.writeHead(req.url === '/ping' ? 200 : 404, { 'Access-Control-Allow-Origin': '*' });
