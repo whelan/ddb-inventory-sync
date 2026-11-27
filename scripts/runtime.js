@@ -350,6 +350,25 @@ const api = {
     indexPromise = null;
   },
 
+  /**
+   * Delete the custom items the self-test and the scenarios create (by their exact test names only)
+   * from a mapped character, the way the sheet does. For cleaning up after a test run.
+   */
+  async removeTestCustomItems(characterId) {
+    const TEST_CUSTOM_NAMES = new Set(['DDB Sync Test Trinket', 'DDB Inventory Sync test']);
+    const before = await api.readCharacter(characterId);
+    const removed = [];
+    for (const c of before.customItems.filter((ci) => TEST_CUSTOM_NAMES.has(ci.name))) {
+      const row = before.inventory.find((r) => r.customItemId === c.id);
+      await engine._send(before.characterId, 'customItemRemove', { id: c.id, ...(row ? { mappingId: row.id } : {}) });
+      removed.push({ customItemId: c.id, name: c.name, row: row?.id ?? null });
+    }
+    const after = await api.readCharacter(characterId);
+    const left = after.customItems.filter((ci) => TEST_CUSTOM_NAMES.has(ci.name)).concat(after.inventory.filter((r) => TEST_CUSTOM_NAMES.has(r.name)));
+    if (removed.length) log('info', `Removed test custom items from #${before.characterId}: ${removed.map((r) => `${r.name} (${r.customItemId})`).join(', ')}`);
+    return { removed, left };
+  },
+
   /** Read-only view of a mapped character (or the party carrier) on D&D Beyond. Writes nothing. */
   async readCharacter(characterId) {
     const id = Number(characterId);

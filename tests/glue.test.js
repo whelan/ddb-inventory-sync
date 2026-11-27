@@ -75,6 +75,21 @@ test('readCharacter: read-only view of a mapped character (rows, custom items, c
   await assert.rejects(api.readCharacter(424242), /not a mapped character/);
 });
 
+test('removeTestCustomItems: deletes only the test custom items, leaves real ones', async () => {
+  for (const name of ['DDB Sync Test Trinket', 'Grandma\'s Locket']) {
+    await fetch(`${game.settings.get('ddb-sync', 'proxyUrl')}/proxy/inventory`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cobalt: 'COBALT', characterId: 111, op: 'customItem', payload: { name, quantity: 1 } }) });
+  }
+  const r = await api.readCharacter(111);
+  assert.ok(r.customItems.some((c) => c.name === 'DDB Sync Test Trinket'));
+  const out = await api.removeTestCustomItems(111);
+  assert.deepEqual(out.removed.map((x) => x.name), ['DDB Sync Test Trinket']);
+  assert.deepEqual(out.left, []);
+  const after = ddb(111);
+  assert.ok(after.customItems.some((c) => c.name === 'Grandma\'s Locket'), 'a real custom item is untouched');
+  assert.ok(!after.inventory.some((x) => x.name === 'DDB Sync Test Trinket'));
+  await assert.rejects(api.removeTestCustomItems(424242), /not a mapped character/);
+});
+
 test('merchant purchase: potion arrives, gold leaves, then the stack grows and is sold', async () => {
   const pc = game.actors.get('pc1');
   const item = await pc.createItem(potion(1));
