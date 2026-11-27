@@ -435,6 +435,13 @@ test('engine remove of a custom item deletes the custom item (CUSTOM_ITEM_DESTRO
   assert.deepEqual(p.writes().map((w) => [w.op, w.payload]), [['customItemRemove', { id: 3800, mappingId: 88, partyId: 999 }]]);
 });
 
+test('engine remove: an ordinary row with definitionId 0 (as D&D Beyond sends it) is removed as a row', async () => {
+  const { engine, writes, store } = fakeDeps({ rows: [{ id: 810, definitionId: 0, customItemId: null, definition: { id: 437, name: 'Torch' }, name: 'Torch', quantity: 2 }] });
+  store.set('t1', 810);
+  await engine.run({ kind: 'remove', itemId: 't1', name: 'Torch', characterId: 111, scope: 'character', quantity: 2 });
+  assert.deepEqual(writes().map((w) => w.op), ['remove']);
+});
+
 test('engine currency: delta applied to D&D Beyond coins, never below 0; party is absolute', async () => {
   const { engine, writes, ddb } = fakeDeps({ currencies: { cp: 0, sp: 0, ep: 0, gp: 3, pp: 0 } });
   // Foundry 10 -> 5 gp (-5), but the player spent 7 on D&D Beyond already (3 left)

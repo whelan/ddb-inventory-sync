@@ -290,7 +290,8 @@ export class SyncEngine {
     }
     // A custom item is a definition plus a row: removing only the row makes D&D Beyond show it again
     // (seen live), so delete the custom item the way the sheet does (CUSTOM_ITEM_DESTROY).
-    const customId = customIdOfRow(row) ?? this.ids.customOf?.(op.itemId) ?? null;
+    // On a read row only the proxy's customItemId counts (ordinary rows can have definitionId 0 too).
+    const customId = (Number.isInteger(row.customItemId) ? row.customItemId : null) ?? this.ids.customOf?.(op.itemId) ?? null;
     try {
       if (customId) {
         const container = this._container(op);
