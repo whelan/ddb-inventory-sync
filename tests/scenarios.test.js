@@ -157,7 +157,7 @@ test('dropRowIds: a party row the add did not answer is caught as left behind, n
   const fails = failures(report);
   assert.deepEqual(fails.map((f) => f.name), ['Party inventory cleaned up'], JSON.stringify(report.steps, null, 1));
   assert.match(fails[0].detail, /DDB Sync Test Trinket #\d+/);
-  assert.ok(report.log.some((l) => /remove it there by hand/.test(l)), 'the GM is told what to do');
+  assert.ok(report.log.some((l) => /^warn .*left the party.*by hand/.test(l)), 'the GM is told what to do when it leaves the party');
 });
 
 test('refuses a real proxy unless live: true and an actor are given', async () => {

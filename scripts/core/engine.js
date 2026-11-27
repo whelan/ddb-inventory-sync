@@ -69,6 +69,8 @@ export class SyncEngine {
     sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   }) {
     Object.assign(this, { client, ids, planAddFor, log, dryRun, mode, verify, retries, sleep });
+    /** Party items added without a row id answer: the row exists but cannot be found (the party cannot be read). */
+    this._partyRowUnknown = new Set();
   }
 
   async run(op) {
@@ -225,6 +227,7 @@ export class SyncEngine {
       // (Item Piles copies flags), which is not this row.
       if (this.ids.unlink) await this.ids.unlink(op.itemId);
       else this.ids.release?.(op.itemId);
+      if (!this._readsCharacter(op)) this._partyRowUnknown.add(op.itemId);
       this.log(
         'warn',
         this._readsCharacter(op)
@@ -262,7 +265,7 @@ export class SyncEngine {
   async _remove(op) {
     const { row } = await this._resolveRow(op);
     if (!row) {
-      if (!this._readsCharacter(op) && !this.ids.knownMissing?.(op.itemId)) {
+      if (!this._readsCharacter(op) && (this._partyRowUnknown.delete(op.itemId) || !this.ids.knownMissing?.(op.itemId))) {
         // The party inventory cannot be read, so an item without a row id cannot be found.
         this.log('warn', `${op.name} left the party, but its D&D Beyond row id is unknown — if it is in the campaign's Party Inventory, remove it there by hand`, op);
       } else this.log('info', `${op.name} was not on D&D Beyond — nothing to remove`, op);
