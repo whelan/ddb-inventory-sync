@@ -112,6 +112,12 @@ const ids = {
   release(uuid) {
     memory.delete(uuid);
   },
+  /** No known row: forget it and clear the stored flag (0, so DDB Importer's id is not used either). */
+  async unlink(uuid) {
+    memory.delete(uuid);
+    const item = fromUuidSync(uuid);
+    if (item && storedId(item)) await item.update({ [`flags.${MODULE_ID}.ddbId`]: 0 }, { [SKIP_OPTION]: { skip: true } });
+  },
   knownMissing(uuid) {
     return memory.has(uuid) && memory.get(uuid) === null;
   },

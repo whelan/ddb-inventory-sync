@@ -221,8 +221,17 @@ export class SyncEngine {
       this.log('info', `Added ${op.quantity}× ${op.name}${op.definition ? '' : ' (custom)'} → #${row.id}`, op);
       await this._verifyRow(op, row.id, { quantity: op.quantity });
     } else {
-      this.ids.release?.(op.itemId);
-      this.log('warn', `Added ${op.name}, but could not find its D&D Beyond row — later changes link it by name`, op);
+      // Drop any stored id too: it may be one copied from another actor's item
+      // (Item Piles copies flags), which is not this row.
+      if (this.ids.unlink) await this.ids.unlink(op.itemId);
+      else this.ids.release?.(op.itemId);
+      this.log(
+        'warn',
+        this._readsCharacter(op)
+          ? `Added ${op.name}, but could not find its D&D Beyond row — later changes link it by name`
+          : `Added ${op.name} to the party inventory, but D&D Beyond did not answer its row id — remove it there by hand when it leaves the party`,
+        op
+      );
     }
   }
 
@@ -253,7 +262,10 @@ export class SyncEngine {
   async _remove(op) {
     const { row } = await this._resolveRow(op);
     if (!row) {
-      this.log('info', `${op.name} was not on D&D Beyond — nothing to remove`, op);
+      if (!this._readsCharacter(op) && !this.ids.knownMissing?.(op.itemId)) {
+        // The party inventory cannot be read, so an item without a row id cannot be found.
+        this.log('warn', `${op.name} left the party, but its D&D Beyond row id is unknown — if it is in the campaign's Party Inventory, remove it there by hand`, op);
+      } else this.log('info', `${op.name} was not on D&D Beyond — nothing to remove`, op);
       return;
     }
     // Delta mode keeps what a player added on the D&D Beyond sheet beyond the stack that left.

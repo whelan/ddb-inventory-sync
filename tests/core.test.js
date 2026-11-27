@@ -273,6 +273,10 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
       missing.add(k);
     },
     release: (k) => missing.delete(k),
+    unlink: async (k) => {
+      store.delete(k);
+      missing.delete(k);
+    },
     knownMissing: (k) => missing.has(k),
     isClaimed: (id, op) => [...store.entries()].some(([k, v]) => v === id && k !== op.itemId)
   };
@@ -395,6 +399,21 @@ test('engine remove on the party uses the stored id only', async () => {
   store.set('p1', 9);
   await engine.run({ kind: 'remove', itemId: 'p1', name: 'Rope', characterId: 111, scope: 'party', quantity: 1 });
   assert.deepEqual(calls.map((c) => c.op), ['remove']);
+});
+
+test('engine add to the party without a row id drops a copied stale id; a later remove warns, never hits it', async () => {
+  // Item Piles copies flags: the trinket moved to the party still carries the character's old row id.
+  const { engine, calls, store, logs } = fakeDeps();
+  store.set('i1', 1029);
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    const r = await orig(cid, op, payload);
+    return op === 'add' ? { success: true, data: {} } : r;
+  })(engine.client.call);
+  await engine.run(addOp(PARTY));
+  assert.equal(store.has('i1'), false, 'the stale row id is gone');
+  await engine.run({ kind: 'remove', itemId: 'i1', name: 'Rope', characterId: 111, scope: 'party', quantity: 2 });
+  assert.equal(calls.filter((c) => c.op === 'remove').length, 0, 'no remove sent to a stale id');
+  assert.ok(logs.some(([l, m]) => l === 'warn' && /by hand/.test(m)), JSON.stringify(logs));
 });
 
 test('engine currency: delta applied to D&D Beyond coins, never below 0; party is absolute', async () => {

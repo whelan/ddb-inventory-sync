@@ -199,6 +199,11 @@ export async function runScenarios(args = {}, deps) {
       if (back) await ops.remove(party, back, deps.quantityOf(back));
       await ops.moveCoins(party, pc, { gp: 5 }).catch(() => {});
       await deps.settle();
+      if (mock) {
+        // The party cannot be read on the real D&D Beyond, so only the mock can show what was left behind.
+        const left = (await deps.mockParty()).inventory.filter((r) => TEST_NAMES.has(r.name) && !(before?.inventory ?? []).some((b) => b.id === r.id));
+        out('Party inventory cleaned up', left.length ? 'fail' : 'ok', left.length ? `left: ${left.map((r) => `${r.name} #${r.id}`).join(', ')}` : '');
+      }
     } else if (want('party')) out('Party stash', 'info', 'no party actor configured');
   } catch (err) {
     out('Scenario run', 'fail', `stopped: ${err.message}`);

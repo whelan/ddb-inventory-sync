@@ -145,6 +145,21 @@ test('a baseline read that keeps failing is a Preflight ❌, not an exception ou
   assert.match(failures(report)[0].detail, /D&D Beyond read failed/);
 });
 
+test('dropRowIds: a party row the add did not answer is caught as left behind, not reported green', async () => {
+  mock.state.config.dropRowIds = true;
+  let report;
+  try {
+    report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena', only: ['loot', 'party'], chat: false });
+  } finally {
+    mock.state.config.dropRowIds = false;
+    for (const p of mock.state.party.values()) p.inventory = p.inventory.filter((r) => r.name !== 'DDB Sync Test Trinket');
+  }
+  const fails = failures(report);
+  assert.deepEqual(fails.map((f) => f.name), ['Party inventory cleaned up'], JSON.stringify(report.steps, null, 1));
+  assert.match(fails[0].detail, /DDB Sync Test Trinket #\d+/);
+  assert.ok(report.log.some((l) => /remove it there by hand/.test(l)), 'the GM is told what to do');
+});
+
 test('refuses a real proxy unless live: true and an actor are given', async () => {
   const real = http.createServer((req, res) => {
     res.writeHead(req.url === '/ping' ? 200 : 404, { 'Access-Control-Allow-Origin': '*' });
