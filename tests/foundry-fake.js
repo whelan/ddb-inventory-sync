@@ -150,13 +150,26 @@ export function installFoundry() {
       return m;
     }
   }
+  class ApplicationV2 {
+    constructor(options = {}) {
+      this.options = options;
+    }
+    async render() {
+      return this;
+    }
+  }
+  const menus = new Map();
   const users = [{ id: 'gm', isGM: true }, { id: 'p1', isGM: false }];
   const game = {
     settings: {
       register: (mod, key, data) => {
         if (!settings.has(`${mod}.${key}`)) settings.set(`${mod}.${key}`, data.default);
       },
-      registerMenu: () => {},
+      // Foundry 13+/14 refuses a menu type that is not an application class.
+      registerMenu: (mod, key, data) => {
+        if (!(data.type?.prototype instanceof ApplicationV2)) throw new Error('You must provide a menu type that is a FormApplication or ApplicationV2 instance or subclass');
+        menus.set(`${mod}.${key}`, data);
+      },
       get: (mod, key) => {
         if (!settings.has(`${mod}.${key}`)) throw new Error(`unregistered ${mod}.${key}`);
         return settings.get(`${mod}.${key}`);
@@ -183,7 +196,7 @@ export function installFoundry() {
         hasProperty: (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj) !== undefined,
         escapeHTML: (s) => s
       },
-      applications: { api: { DialogV2: { prompt: async () => null } } }
+      applications: { api: { ApplicationV2, DialogV2: { prompt: async () => null } } }
     }
   });
 
@@ -193,7 +206,7 @@ export function installFoundry() {
     return a;
   };
   const set = (mod, key, value) => settings.set(`${mod}.${key}`, value);
-  return { Hooks, game, settings, set, addActor, Actor, chat, notes, installItemPiles: () => (game.itempiles = { API: fakeItemPiles() }) };
+  return { Hooks, game, settings, menus, set, addActor, Actor, chat, notes, installItemPiles: () => (game.itempiles = { API: fakeItemPiles() }) };
 }
 
 /**
