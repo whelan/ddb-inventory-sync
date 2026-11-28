@@ -145,7 +145,7 @@ test('a baseline read that keeps failing is a Preflight ❌, not an exception ou
   assert.match(failures(report)[0].detail, /D&D Beyond read failed/);
 });
 
-test('dropRowIds: a party row the add did not answer is caught as left behind, not reported green', async () => {
+test('dropRowIds: a party row the add did not answer is found by reading the party and cleaned up', async () => {
   mock.state.config.dropRowIds = true;
   let report;
   try {
@@ -154,10 +154,8 @@ test('dropRowIds: a party row the add did not answer is caught as left behind, n
     mock.state.config.dropRowIds = false;
     for (const p of mock.state.party.values()) p.inventory = p.inventory.filter((r) => r.name !== 'DDB Sync Test Trinket');
   }
-  const fails = failures(report);
-  assert.deepEqual(fails.map((f) => f.name), ['Party inventory cleaned up'], JSON.stringify(report.steps, null, 1));
-  assert.match(fails[0].detail, /DDB Sync Test Trinket #\d+/);
-  assert.ok(report.log.some((l) => /^warn .*left the party.*by hand/.test(l)), 'the GM is told what to do when it leaves the party');
+  assert.deepEqual(failures(report), [], JSON.stringify(report.steps, null, 1));
+  assert.ok(report.steps.some((r) => r.name === 'Party inventory cleaned up' && r.status === 'ok'));
 });
 
 test('refuses a real proxy unless live: true and an actor are given', async () => {

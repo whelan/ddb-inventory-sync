@@ -15,10 +15,10 @@
  *   log(level, message, op)
  *
  * Rules worth knowing:
- *  - In "delta" mode a character's quantities and coins are read from D&D
- *    Beyond first and the Foundry delta is applied to them, so changes a player
- *    made on the D&D Beyond sheet survive. The party inventory cannot be read
- *    through the character endpoint, so it is always set absolutely.
+ *  - In "delta" mode quantities and coins are read from D&D Beyond first and
+ *    the Foundry delta is applied to them, so changes a player made on the
+ *    D&D Beyond sheet survive. That holds for the party too: it is read with
+ *    partyRead (the sheet's party/inventory/{campaignId}).
  *  - An item without a stored row id is linked on the fly by definition or
  *    name before a change or removal; an item not on D&D Beyond at all is
  *    added when it grows, and its removal is a no-op.
@@ -87,12 +87,22 @@ export class SyncEngine {
     return handler.call(this, op);
   }
 
-  _readsCharacter(op) {
-    return op.scope !== 'party';
+  /**
+   * Can this op's inventory be read back? A character always; the party
+   * through partyRead (the sheet's party/inventory/{campaignId}) once the
+   * op knows its campaign.
+   */
+  _canRead(op) {
+    return op.scope !== 'party' || Number.isInteger(this._campaignOf(op));
+  }
+
+  _campaignOf(op) {
+    if (op.scope !== 'party') return null;
+    return op.container?.id ?? op.destination?.id ?? null;
   }
 
   _delta(op) {
-    return this.mode() === 'delta' && this._readsCharacter(op);
+    return this.mode() === 'delta' && this._canRead(op);
   }
 
   // --- transport -------------------------------------------------------------
@@ -130,7 +140,7 @@ export class SyncEngine {
   }
 
   async _read(op) {
-    const json = await this._send(op.characterId, 'read');
+    const json = op.scope === 'party' ? await this._send(op.characterId, 'partyRead', { campaignId: this._campaignOf(op) }) : await this._send(op.characterId, 'read');
     const data = json?.data;
     if (!data || !Array.isArray(data.inventory)) throw new SyncError('D&D Beyond read returned no inventory');
     return data;
@@ -153,7 +163,7 @@ export class SyncEngine {
     // Never link by name an item known not to be on D&D Beyond: the row with
     // that name belongs to another stack.
     if (!known && this.ids.knownMissing?.(op.itemId)) return { row: null, data: null };
-    if (!this._readsCharacter(op)) return { row: known ? { id: known, quantity: null } : null, data: null };
+    if (!this._canRead(op)) return { row: known ? { id: known, quantity: null } : null, data: null };
     if (this.dryRun() && known) return { row: { id: known, quantity: null }, data: null };
     const data = await this._read(op);
     if (known) {
@@ -175,7 +185,7 @@ export class SyncEngine {
   }
 
   async _verifyRow(op, rowId, expect) {
-    if (!this.verify() || this.dryRun() || !this._readsCharacter(op)) return;
+    if (!this.verify() || this.dryRun() || !this._canRead(op)) return;
     const data = await this._read(op);
     const row = data.inventory.find((r) => r.id === rowId);
     if (expect === null) {
@@ -203,7 +213,7 @@ export class SyncEngine {
    * stackable item the engine sets the units it wanted.
    */
   async _fixAddedQuantity(op, row, units) {
-    if (op.definition?.stackable !== true || !this._readsCharacter(op)) return;
+    if (op.definition?.stackable !== true || !this._canRead(op)) return;
     let quantity = Number.isInteger(row.quantity) ? row.quantity : null;
     if (quantity !== units) quantity = (await this._read(op)).inventory.find((r) => r.id === row.id)?.quantity ?? null;
     if (quantity === null || quantity === units) return;
@@ -243,7 +253,7 @@ export class SyncEngine {
       if (added.some((r) => r.quantity > 1)) return { stacked: added.find((r) => r.quantity > 1) };
       got.push(...added.map((r) => r.id));
     }
-    if (got.length < count && this._readsCharacter(op)) {
+    if (got.length < count && this._canRead(op)) {
       // The answer did not list every row: take the newest rows of this item nobody owns.
       const known = new Set([...got, ...(this._stack(op)?.rows ?? [])]);
       const fresh = (await this._read(op)).inventory
@@ -256,7 +266,7 @@ export class SyncEngine {
   }
 
   async _verifyRows(op, present, gone = []) {
-    if (!this.verify() || this.dryRun() || !this._readsCharacter(op)) return;
+    if (!this.verify() || this.dryRun() || !this._canRead(op)) return;
     const have = new Set((await this._read(op)).inventory.map((r) => r.id));
     const missing = present.filter((id) => !have.has(id));
     if (missing.length) throw new SyncError(`Verify failed: ${op.name} rows ${missing.map((id) => `#${id}`).join(', ')} are missing on D&D Beyond`);
@@ -306,10 +316,10 @@ export class SyncEngine {
     // Drop any stored id too: it may be one copied from another actor's item
     // (Item Piles copies flags), which is not this row.
     const unlinked = this.ids.unlink ? this.ids.unlink(op.itemId) : this.ids.release?.(op.itemId);
-    if (!this._readsCharacter(op)) this._partyRowUnknown.add(op.itemId);
+    if (!this._canRead(op)) this._partyRowUnknown.add(op.itemId);
     this.log(
       'warn',
-      this._readsCharacter(op)
+      this._canRead(op)
         ? `Added ${op.name}, but could not find its D&D Beyond row — later changes link it by name`
         : `Added ${op.name} to the party inventory, but D&D Beyond did not answer its row id — remove it there by hand when it leaves the party`,
       op
@@ -319,7 +329,7 @@ export class SyncEngine {
 
   async _quantityRows(op, stack) {
     let rows = stack.rows;
-    if (this._readsCharacter(op) && !this.dryRun()) {
+    if (this._canRead(op) && !this.dryRun()) {
       const have = new Set((await this._read(op)).inventory.map((r) => r.id));
       rows = rows.filter((id) => have.has(id));
     }
@@ -370,7 +380,7 @@ export class SyncEngine {
     if (json.dryRun) return;
 
     let row = pickAddedRow(addedRows(json), op.definition);
-    if (!row?.id && this._readsCharacter(op)) {
+    if (!row?.id && this._canRead(op)) {
       // No row in the answer: find the newest matching row nobody owns yet.
       const data = await this._read(op);
       row = findRowFor(
@@ -395,7 +405,7 @@ export class SyncEngine {
     op = this._inUnits(op);
     const { row } = await this._resolveRow(op);
     if (!row) {
-      if ((this._readsCharacter(op) || this.ids.knownMissing?.(op.itemId)) && op.quantity > 0) {
+      if ((this._canRead(op) || this.ids.knownMissing?.(op.itemId)) && op.quantity > 0) {
         this.log('info', `${op.name} is not on D&D Beyond yet — adding it`, op);
         return this._planAdd(op);
       }
@@ -429,7 +439,7 @@ export class SyncEngine {
     op = this._inUnits(op);
     const { row } = await this._resolveRow(op);
     if (!row) {
-      if (!this._readsCharacter(op) && (this._partyRowUnknown.delete(op.itemId) || !this.ids.knownMissing?.(op.itemId))) {
+      if (!this._canRead(op) && (this._partyRowUnknown.delete(op.itemId) || !this.ids.knownMissing?.(op.itemId))) {
         // The party inventory cannot be read, so an item without a row id cannot be found.
         this.log('warn', `${op.name} left the party, but its D&D Beyond row id is unknown — if it is in the campaign's Party Inventory, remove it there by hand`, op);
       } else this.log('info', `${op.name} was not on D&D Beyond — nothing to remove`, op);
@@ -496,7 +506,7 @@ export class SyncEngine {
     const shown = Object.entries(coins).filter(([, n]) => n).map(([c, n]) => `${n} ${c}`).join(', ');
     this.log('info', `${op.scope === 'party' ? 'Party coins' : 'Coins'} set: ${shown || 'empty'}`, op);
 
-    if (this.verify() && !this.dryRun() && this._readsCharacter(op)) {
+    if (this.verify() && !this.dryRun() && this._canRead(op)) {
       const after = (await this._read(op)).currencies ?? {};
       const off = COINS.filter((c) => (Number(after[c]) || 0) !== coins[c]);
       if (off.length) throw new SyncError(`Verify failed: coins on D&D Beyond differ (${off.map((c) => `${c} ${after[c]}≠${coins[c]}`).join(', ')})`);

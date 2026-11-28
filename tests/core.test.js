@@ -262,7 +262,8 @@ test('looksLikeImport: only big bursts of DDB-imported items', () => {
 function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0 }, responses = {}, dry = false, mode = 'delta', verify = true, planAdd = null } = {}) {
   const calls = [];
   const store = new Map();
-  const ddb = { rows: rows.map((r) => ({ ...r })), currencies: { ...currencies }, nextId: 5000 };
+  const ddb = { rows: rows.map((r) => ({ ...r })), currencies: { ...currencies }, nextId: 5000, party: { rows: [], currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 } } };
+  const listOf = (id) => (ddb.rows.some((r) => r.id === id) ? ddb.rows : ddb.party.rows);
   const client = {
     async call(characterId, op, payload) {
       calls.push({ characterId, op, payload });
@@ -271,21 +272,29 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
         if (r) return r;
       }
       if (op === 'read') return { success: true, data: { inventory: ddb.rows.map((r) => ({ ...r })), currencies: { ...ddb.currencies } } };
+      if (op === 'partyRead') return { success: true, data: { campaignId: payload.campaignId, inventory: ddb.party.rows.map((r) => ({ ...r })), currencies: { ...ddb.party.currencies } } };
       if (op === 'add' || op === 'customItem') {
         const e = payload.equipment?.[0] ?? payload;
         const row = { id: ddb.nextId++, definitionId: e.entityId ?? null, name: payload.name ?? 'x', quantity: e.quantity };
-        if (!e.containerEntityTypeId) ddb.rows.push(row);
+        (e.containerEntityTypeId ? ddb.party.rows : ddb.rows).push(row);
         return { success: true, data: { addItems: [row] } };
       }
-      if (op === 'quantity') ddb.rows.find((r) => r.id === payload.id).quantity = payload.quantity;
+      if (op === 'quantity') listOf(payload.id).find((r) => r.id === payload.id).quantity = payload.quantity;
       if (op === 'remove') {
-        const i = ddb.rows.findIndex((r) => r.id === payload.id);
+        const list = listOf(payload.id);
+        const i = list.findIndex((r) => r.id === payload.id);
         if (i === -1) return { success: false, ddbStatus: 404, message: 'Item not found' };
-        ddb.rows.splice(i, 1);
+        list.splice(i, 1);
       }
-      if (op === 'customItemRemove') ddb.rows = ddb.rows.filter((r) => r.customItemId !== payload.id && r.id !== payload.mappingId);
+      if (op === 'customItemRemove') {
+        ddb.rows = ddb.rows.filter((r) => r.customItemId !== payload.id && r.id !== payload.mappingId);
+        ddb.party.rows = ddb.party.rows.filter((r) => r.customItemId !== payload.id && r.id !== payload.mappingId);
+      }
       if (op === 'equipped') ddb.rows.find((r) => r.id === payload.id).equipped = payload.value;
-      if (op === 'currency') for (const c of ['cp', 'sp', 'ep', 'gp', 'pp']) if (payload[c] !== undefined) ddb.currencies[c] = payload[c];
+      if (op === 'currency') {
+        const purse = payload.destinationEntityTypeId === ENTITY_TYPES.CAMPAIGN ? ddb.party.currencies : ddb.currencies;
+        for (const c of ['cp', 'sp', 'ep', 'gp', 'pp']) if (payload[c] !== undefined) purse[c] = payload[c];
+      }
       return { success: true, data: {} };
     }
   };
@@ -328,7 +337,7 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
     verify: () => verify,
     sleep: async () => {}
   });
-  return { engine, calls, store, logs, ddb, missing, writes: () => calls.filter((c) => c.op !== 'read') };
+  return { engine, calls, store, logs, ddb, missing, writes: () => calls.filter((c) => c.op !== 'read' && c.op !== 'partyRead') };
 }
 
 const addOp = (target = CHAR) => planCreate(rope, target, { definition: { id: 3, entityTypeId: 20 } }).op;
@@ -458,14 +467,16 @@ test('engine: a bundle counted in bags (Ball Bearings ×1 = 1000) and in pieces 
   assert.equal(engine.ids.stackOf('c1'), null);
 });
 
-test('engine add to the party: campaign container; custom items carry partyId; no reads', async () => {
-  const { engine, calls } = fakeDeps();
+test('engine add to the party: campaign container; custom items carry partyId; verified with partyRead', async () => {
+  const { engine, writes, calls, ddb } = fakeDeps();
   await engine.run(addOp(PARTY));
-  assert.deepEqual(calls[0].payload.equipment[0], { entityId: 3, entityTypeId: 20, quantity: 2, containerEntityId: 999, containerEntityTypeId: ENTITY_TYPES.CAMPAIGN });
+  assert.deepEqual(writes()[0].payload.equipment[0], { entityId: 3, entityTypeId: 20, quantity: 2, containerEntityId: 999, containerEntityTypeId: ENTITY_TYPES.CAMPAIGN });
   await engine.run(planCreate(rope, PARTY, { definition: null }).op);
-  assert.equal(calls[1].op, 'customItem');
-  assert.equal(calls[1].payload.partyId, 999);
-  assert.equal(calls.filter((c) => c.op === 'read').length, 0);
+  assert.equal(writes()[1].op, 'customItem');
+  assert.equal(writes()[1].payload.partyId, 999);
+  assert.equal(calls.filter((c) => c.op === 'read').length, 0, 'never the character read for the party');
+  assert.ok(calls.some((c) => c.op === 'partyRead' && c.payload.campaignId === 999));
+  assert.equal(ddb.party.rows.length, 2);
 });
 
 test('engine quantity in delta mode keeps what a player changed on D&D Beyond', async () => {
@@ -541,20 +552,27 @@ test('engine remove on the party uses the stored id only', async () => {
   assert.deepEqual(calls.map((c) => c.op), ['remove']);
 });
 
-test('engine add to the party without a row id drops a copied stale id; a later remove warns, never hits it', async () => {
+test('engine add to the party without a row id: the row is found by reading the party, never a copied stale id', async () => {
   // Item Piles copies flags: the trinket moved to the party still carries the character's old row id.
-  const { engine, calls, store, logs, missing } = fakeDeps();
+  const { engine, calls, store, ddb } = fakeDeps();
   store.set('i1', 1029);
   engine.client.call = ((orig) => async (cid, op, payload) => {
     const r = await orig(cid, op, payload);
     return op === 'add' ? { success: true, data: {} } : r;
   })(engine.client.call);
   await engine.run(addOp(PARTY));
-  assert.equal(store.has('i1'), false, 'the stale row id is gone');
-  missing.add('i1'); // like the runtime on deleteItem: no stored id -> pinned as missing
-  await engine.run({ kind: 'remove', itemId: 'i1', name: 'Rope', characterId: 111, scope: 'party', quantity: 2 });
-  assert.equal(calls.filter((c) => c.op === 'remove').length, 0, 'no remove sent to a stale id');
-  assert.ok(logs.some(([l, m]) => l === 'warn' && /left the party.*by hand/.test(m)), JSON.stringify(logs));
+  const row = ddb.party.rows[0].id;
+  assert.equal(store.get('i1'), row, 'linked to the new party row, not 1029');
+  await engine.run({ kind: 'remove', itemId: 'i1', name: 'Rope', characterId: 111, scope: 'party', container: PARTY.container, quantity: 2 });
+  assert.deepEqual(calls.filter((c) => c.op === 'remove').map((c) => c.payload.id), [row]);
+  assert.equal(ddb.party.rows.length, 0);
+});
+
+test('engine: an old party op without its campaign falls back to not reading (and warns on remove)', async () => {
+  const { engine, calls, logs } = fakeDeps();
+  await engine.run({ kind: 'remove', itemId: 'p9', name: 'Rope', characterId: 111, scope: 'party', quantity: 1 });
+  assert.equal(calls.length, 0);
+  assert.ok(logs.some(([l, m]) => l === 'warn' && /left the party/.test(m)));
 });
 
 test('engine remove of a custom item deletes the custom item (CUSTOM_ITEM_DESTROY), not just its row', async () => {
@@ -562,8 +580,9 @@ test('engine remove of a custom item deletes the custom item (CUSTOM_ITEM_DESTRO
   store.set('c1', 77);
   await engine.run({ kind: 'remove', itemId: 'c1', name: 'Bell', characterId: 111, scope: 'character', quantity: 1 });
   assert.deepEqual(writes().map((w) => [w.op, w.payload]), [['customItemRemove', { id: 3700, mappingId: 77 }]]);
-  // party: no read; the custom id stored at add time is used, with partyId
+  // party: read with partyRead; the custom id stored at add time is used, with partyId
   const p = fakeDeps();
+  p.ddb.party.rows.push({ id: 88, definitionId: 0, customItemId: null, name: 'Bell', quantity: 1 });
   p.store.set('c2', 88);
   await p.engine.ids.setCustom('c2', 3800);
   await p.engine.run({ kind: 'remove', itemId: 'c2', name: 'Bell', characterId: 111, scope: 'party', quantity: 1, container: PARTY.container });
@@ -577,15 +596,17 @@ test('engine remove: an ordinary row with definitionId 0 (as D&D Beyond sends it
   assert.deepEqual(writes().map((w) => w.op), ['remove']);
 });
 
-test('engine currency: delta applied to D&D Beyond coins, never below 0; party is absolute', async () => {
+test('engine currency: delta applied to D&D Beyond coins, never below 0; the party too (read with partyRead)', async () => {
   const { engine, writes, ddb } = fakeDeps({ currencies: { cp: 0, sp: 0, ep: 0, gp: 3, pp: 0 } });
   // Foundry 10 -> 5 gp (-5), but the player spent 7 on D&D Beyond already (3 left)
   await engine.run({ kind: 'currency', characterId: 111, scope: 'character', destination: { id: 111, typeId: ENTITY_TYPES.CHARACTER }, coins: { cp: 0, sp: 0, ep: 0, gp: 5, pp: 0 }, delta: { cp: 0, sp: 0, ep: 0, gp: -5, pp: 0 } });
   assert.equal(ddb.currencies.gp, 0);
+  // A player moved 3 gp into the party on D&D Beyond; Foundry's party then gets 7 more.
   const p = fakeDeps();
+  p.ddb.party.currencies.gp = 3;
   await p.engine.run({ kind: 'currency', characterId: 111, scope: 'party', destination: { id: 999, typeId: ENTITY_TYPES.CAMPAIGN }, coins: { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }, delta: { gp: 7 } });
-  assert.deepEqual(p.calls.map((c) => c.op), ['currency']);
-  assert.equal(p.calls[0].payload.gp, 7);
+  assert.equal(p.ddb.party.currencies.gp, 10, "the player's 3 gp are kept");
+  assert.equal(p.ddb.currencies.gp, 10, 'the character purse is untouched');
   assert.ok(writes().length === 1);
 });
 

@@ -123,6 +123,18 @@ export function createMockProxy({ cobalt = null, campaignId = 999, characters = 
     }
 
     switch (body.op) {
+      case 'partyRead': {
+        // Like the proxy: only the party of the campaign the character is in.
+        if (Number(p.campaignId) !== c.campaignId) return fail(403, 'Character is not in that campaign');
+        const party = partyOf(c.campaignId);
+        return ok({
+          campaignId: c.campaignId,
+          currencies: { ...party.currencies },
+          inventory: party.inventory.map(({ custom, definition, ...r }) => ({ ...r, customItemId: r.customItemId ?? null })),
+          customItems: c.customItems.filter((ci) => party.inventory.some((r) => r.customItemId === ci.id)),
+          keys: ['partyItems', 'currencies', 'customItems']
+        });
+      }
       case 'read':
         return ok({
           id: c.id,

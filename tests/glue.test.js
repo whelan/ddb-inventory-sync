@@ -19,7 +19,7 @@ const settle = async () => {
 };
 const ddb = (id = 111) => mock.state.characters.get(id);
 const party = () => mock.state.party.get(999) ?? { inventory: [], currencies: {} };
-const writes = () => mock.state.calls.filter((c) => c.op !== 'read');
+const writes = () => mock.state.calls.filter((c) => c.op !== 'read' && c.op !== 'partyRead');
 const potion = (quantity = 1, extra = {}) => ({ name: 'Potion of Healing', type: 'consumable', system: { quantity }, ...extra });
 
 before(async () => {
@@ -86,6 +86,20 @@ test('findDefinitions: catalog lookup by name (with how D&D Beyond stacks it), n
   assert.deepEqual(hb[''].map((d) => d.name), ['Bonegrinder Bell'], 'only the campaign homebrew');
   assert.equal(writes().length, before);
   await assert.rejects(api.findDefinitions(424242, ['Dagger']), /not a mapped character/);
+});
+
+test('readParty: the party inventory and purse on D&D Beyond, read-only', async () => {
+  const stash = game.actors.get('party');
+  await stash.createItem(potion(2));
+  await stash.update({ system: { currency: { gp: (Number(stash.system.currency?.gp) || 0) + 7 } } });
+  await settle();
+  const before = writes().length;
+  const r = await api.readParty();
+  assert.equal(r.campaignId, 999);
+  assert.equal(r.currencies.gp, 7);
+  assert.equal(r.currencies.gp, party().currencies.gp);
+  assert.deepEqual(r.inventory.map((x) => [x.name, x.quantity]), [['Potion of Healing', 2]]);
+  assert.equal(writes().length, before);
 });
 
 test('removeTestCustomItems: deletes only the test custom items, leaves real ones', async () => {
@@ -238,14 +252,15 @@ test('trade between two synced PCs: the copy gets its own row, the source row go
   assert.notEqual(copy.getFlag(MODULE_ID, 'ddbId'), given.getFlag(MODULE_ID, 'ddbId'));
 });
 
-test('party loot: real item and custom item to the party inventory, party coins absolute', async () => {
+test('party loot: real item and custom item to the party inventory; party coins follow the delta', async () => {
   const stash = game.actors.get('party');
   await stash.createItem({ name: 'Rope, Hempen (50 feet)', type: 'loot', system: { quantity: 1 } });
   await stash.createItem({ name: 'Strahd’s Letter', type: 'loot', system: { quantity: 1 } });
-  await stash.update({ system: { currency: { gp: 30 } } });
+  const prev = Number(stash.system.currency?.gp) || 0;
+  await stash.update({ system: { currency: { gp: prev + 30 } } });
   await settle();
   assert.deepEqual(party().inventory.map((r) => [r.name, r.custom]), [['Rope, Hempen (50 feet)', false], ['Strahd’s Letter', true]]);
-  assert.equal(party().currencies.gp, 30);
+  assert.equal(party().currencies.gp, 30, '+30 on top of what D&D Beyond had (0)');
   assert.equal(ddb(111).inventory.length, 0, 'not on the carrier character');
 });
 

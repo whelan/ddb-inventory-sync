@@ -176,7 +176,7 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom' 
 export function planUpdate(itemData, changes, target, { syncEquipped = true, previousQuantity = null, moduleId } = {}) {
   if (!target || !isPhysical(itemData)) return [];
   const ops = [];
-  const ref = { itemId: itemData._id, name: itemData.name, characterId: target.characterId, scope: target.kind, ref: refOf(itemData, moduleId) };
+  const ref = { itemId: itemData._id, name: itemData.name, characterId: target.characterId, scope: target.kind, container: target.container, ref: refOf(itemData, moduleId) };
   if (has(changes, 'system.quantity')) {
     const quantity = Math.max(0, Math.floor(Number(get(changes, 'system.quantity'))));
     if (Number.isFinite(quantity) && quantity !== previousQuantity) {
@@ -205,6 +205,7 @@ export function planDelete(itemData, target, { moduleId } = {}) {
     name: itemData.name,
     characterId: target.characterId,
     scope: target.kind,
+    container: target.container,
     ref: refOf(itemData, moduleId),
     quantity: quantityOf(itemData) || null
   };

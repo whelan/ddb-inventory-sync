@@ -454,6 +454,21 @@ const api = {
     return out;
   },
 
+  /** Read-only view of the campaign's party inventory and purse on D&D Beyond (through the party's carrier). */
+  async readParty() {
+    const target = targetFor(game.actors.get(partyConfig().actorId));
+    if (!target || target.kind !== 'party') throw new Error('No synced party actor');
+    const json = await engine._send(target.characterId, 'partyRead', { campaignId: target.container.id });
+    const d = json?.data ?? {};
+    return {
+      campaignId: d.campaignId ?? null,
+      currencies: d.currencies ?? null,
+      inventory: (d.inventory ?? []).map((r) => ({ id: r.id, name: r.name, quantity: r.quantity, definitionId: r.definitionId ?? null, customItemId: r.customItemId ?? null })),
+      customItems: (d.customItems ?? []).map((c) => ({ id: c.id, name: c.name, quantity: c.quantity })),
+      keys: d.keys ?? null
+    };
+  },
+
   /** Check settings, proxy, cookies, mappings and the party — writes nothing. */
   async diagnose({ chat = true } = {}) {
     const report = await runDiagnostics(diagnosticsContext());
@@ -625,10 +640,7 @@ function scenarioDeps() {
     itemData: (item) => item.toObject(),
     setCoins: (actor, coins) => actor.update({ system: { currency: coins } }),
     mockEdit: (body) => mockCall('/mock/edit', body),
-    mockParty: async () => {
-      const state = await mockCall('/mock/state');
-      return state.party?.[String(partyConfig().campaignId)] ?? { inventory: [], currencies: {} };
-    },
+    readParty: () => api.readParty(),
     log,
     recentLog: () => syncLog.slice(-60).map((e) => `${e.level} ${e.message}`)
   };
