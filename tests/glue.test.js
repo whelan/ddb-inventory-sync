@@ -75,6 +75,17 @@ test('readCharacter: read-only view of a mapped character (rows, custom items, c
   await assert.rejects(api.readCharacter(424242), /not a mapped character/);
 });
 
+test('findDefinitions: catalog lookup by name (with how D&D Beyond stacks it), no writes', async () => {
+  const before = writes().length;
+  const r = await api.findDefinitions(111, ['potion of healing', 'No Such Thing']);
+  assert.ok(r['potion of healing'].length >= 1);
+  const d = r['potion of healing'][0];
+  for (const k of ['id', 'entityTypeId', 'name', 'isLegacy', 'stackable', 'bundleSize']) assert.ok(k in d, k);
+  assert.deepEqual(r['No Such Thing'], []);
+  assert.equal(writes().length, before);
+  await assert.rejects(api.findDefinitions(424242, ['Dagger']), /not a mapped character/);
+});
+
 test('removeTestCustomItems: deletes only the test custom items, leaves real ones', async () => {
   for (const name of ['DDB Sync Test Trinket', 'Grandma\'s Locket']) {
     await fetch(`${game.settings.get('ddb-sync', 'proxyUrl')}/proxy/inventory`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cobalt: 'COBALT', characterId: 111, op: 'customItem', payload: { name, quantity: 1 } }) });

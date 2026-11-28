@@ -20,7 +20,7 @@
  * client made it (preUpdate hooks run only on the client that changes).
  */
 import { MODULE_ID, SKIP_OPTION } from './core/constants.js';
-import { buildIndex, matchDefinition } from './core/matcher.js';
+import { buildIndex, matchDefinition, normalizeName } from './core/matcher.js';
 import {
   coalesceKey,
   mergeOps,
@@ -406,6 +406,26 @@ const api = {
       inventory: (d.inventory ?? []).map((r) => ({ id: r.id, name: r.name, quantity: r.quantity, definitionId: r.definitionId ?? null, customItemId: r.customItemId ?? null, containerEntityId: r.containerEntityId ?? null })),
       customItems: (d.customItems ?? []).map((c) => ({ id: c.id, name: c.name, quantity: c.quantity }))
     };
+  },
+
+  /**
+   * Read-only catalog lookup: the D&D Beyond definitions whose name contains each
+   * given name (case-insensitive), with how D&D Beyond stacks them. Writes nothing.
+   */
+  async findDefinitions(characterId, names = []) {
+    const id = Number(characterId);
+    if (!game.actors.filter((a) => targetFor(a)?.characterId === id).length) throw new Error(`${characterId} is not a mapped character`);
+    const defs = await client.items(id, partyConfig().campaignId);
+    const out = {};
+    for (const name of names) {
+      const key = normalizeName(name);
+      out[name] = defs
+        .map((x) => x?.definition ?? x)
+        .filter((d) => d?.name && normalizeName(d.name).includes(key))
+        .slice(0, 12)
+        .map((d) => ({ id: d.id, entityTypeId: d.entityTypeId, name: d.name, isLegacy: !!d.isLegacy, isHomebrew: !!d.isHomebrew, stackable: d.stackable ?? null, bundleSize: d.bundleSize ?? null, type: d.filterType ?? d.type ?? null }));
+    }
+    return out;
   },
 
   /** Check settings, proxy, cookies, mappings and the party — writes nothing. */
