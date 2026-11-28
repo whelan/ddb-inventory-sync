@@ -62,6 +62,16 @@ export async function runDiagnostics(ctx) {
         report.push(step(label, 'fail', `carrier ${data.name} is in campaign ${data.campaignId ?? 'none'}, not ${t.container.id}`));
       } else {
         report.push(step(label, 'ok', `${data.name}: ${data.inventory.length} rows, campaign ${data.campaignId ?? 'none'}`));
+        if (t.kind === 'party') {
+          try {
+            const json = await ctx.client.call(t.characterId, 'partyRead', { campaignId: t.container.id });
+            if (json?.success === false) throw new Error(json.message || 'refused');
+            const p = json?.data ?? {};
+            report.push(step('Party inventory read', 'ok', `${(p.inventory ?? []).length} rows, ${p.currencies?.gp ?? 0} gp`));
+          } catch (err) {
+            report.push(step('Party inventory read', 'warn', `${err.message} — update ddb-proxy (partyRead); until then the party is written without reading`));
+          }
+        }
       }
     } catch (err) {
       report.push(step(label, 'fail', err.message));

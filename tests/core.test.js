@@ -672,6 +672,15 @@ test('engine add to the party without a row id: the row is found by reading the 
   assert.equal(ddb.party.rows.length, 0);
 });
 
+test('engine: an older proxy without partyRead -> the party is written without reading, with one warning', async () => {
+  const { engine, writes, logs, ddb } = fakeDeps({ responses: { partyRead: () => ({ success: false, message: 'Unknown inventory operation "partyRead"' }) } });
+  await engine.run(addOp(PARTY));
+  await engine.run({ kind: 'currency', characterId: 111, scope: 'party', destination: { id: 999, typeId: ENTITY_TYPES.CAMPAIGN }, coins: { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }, delta: { gp: 7 } });
+  assert.deepEqual(writes().map((w) => w.op), ['add', 'currency']);
+  assert.equal(ddb.party.currencies.gp, 7, 'absolute, as before partyRead');
+  assert.equal(logs.filter(([l, m]) => l === 'warn' && /partyRead/.test(m)).length, 1);
+});
+
 test('engine: an old party op without its campaign falls back to not reading (and warns on remove)', async () => {
   const { engine, calls, logs } = fakeDeps();
   await engine.run({ kind: 'remove', itemId: 'p9', name: 'Rope', characterId: 111, scope: 'party', quantity: 1 });

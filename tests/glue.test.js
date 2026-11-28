@@ -418,6 +418,7 @@ test('diagnose reports no failures against the mock', async () => {
   const report = await api.diagnose();
   const fails = report.filter((r) => r.status === 'fail');
   assert.deepEqual(fails, []);
+  assert.ok(report.some((r) => /party inventory read/i.test(r.name) && r.status === 'ok'), JSON.stringify(report));
   assert.match(F.chat.at(-1).content, /diagnostics/);
 });
 

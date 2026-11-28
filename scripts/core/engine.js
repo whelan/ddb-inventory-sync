@@ -86,7 +86,20 @@ export class SyncEngine {
   async run(op) {
     const handler = this[`_${op.kind}`];
     if (!handler) throw new Error(`Unknown op kind "${op.kind}"`);
+    if (op.scope === 'party' && this._partyRead === undefined && Number.isInteger(this._campaignOf(op))) await this._probePartyRead(op);
     return handler.call(this, op);
+  }
+
+  /** Once: can the proxy read the party (partyRead)? An older ddb-proxy cannot; then the party is written blind. */
+  async _probePartyRead(op) {
+    try {
+      await this._send(op.characterId, 'partyRead', { campaignId: this._campaignOf(op) });
+      this._partyRead = true;
+    } catch (err) {
+      if (!/Unknown inventory operation/i.test(err.message)) return; // try again with the next party op
+      this._partyRead = false;
+      this.log('warn', 'The proxy has no partyRead (update ddb-proxy): the party inventory is written without reading it back, and party coins are set absolutely', op);
+    }
   }
 
   /**
@@ -95,7 +108,7 @@ export class SyncEngine {
    * op knows its campaign.
    */
   _canRead(op) {
-    return op.scope !== 'party' || Number.isInteger(this._campaignOf(op));
+    return op.scope !== 'party' || (this._partyRead !== false && Number.isInteger(this._campaignOf(op)));
   }
 
   _campaignOf(op) {
