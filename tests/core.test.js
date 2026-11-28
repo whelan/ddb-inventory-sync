@@ -14,18 +14,42 @@ import {
   planCurrency,
   planDelete,
   planUpdate,
-  priceInGp
+  priceInGp,
+  refOf,
+  unitFactor
 } from '../scripts/core/planner.js';
 import { SyncQueue } from '../scripts/core/queue.js';
 import { SyncEngine, addedRows } from '../scripts/core/engine.js';
 import { invertMapping, resolveTarget } from '../scripts/core/targets.js';
 import { findRowFor, linkRows, looksLikeImport } from '../scripts/core/linker.js';
 import { ProxyClient } from '../scripts/core/client.js';
+import { SenderLease } from '../scripts/core/lease.js';
 
 const CHAR = { kind: 'character', characterId: 111, container: { id: 111, typeId: ENTITY_TYPES.CHARACTER } };
 const PARTY = { kind: 'party', characterId: 111, container: { id: 999, typeId: ENTITY_TYPES.CAMPAIGN } };
 const rope = { _id: 'i1', name: 'Rope, Hempen (50 feet)', type: 'loot', system: { quantity: 2 } };
 const opts = { moduleId: MODULE_ID };
+
+// --- sender lease (one tab sends) -------------------------------------------
+test('SenderLease: of two tabs of the same GM one sends; release or a stale lease hands over', async () => {
+  let stored = null;
+  let t = 1000;
+  const mk = (session) => new SenderLease({ session, read: () => stored, write: async (l) => (stored = l), now: () => t, ttl: 75000 });
+  const a = mk('tab-a');
+  const b = mk('tab-b');
+  assert.equal(await a.tick(), true);
+  assert.equal(await b.tick(), false, 'b leaves it to a');
+  assert.equal(a.holds() && !b.holds(), true);
+  t += 30000;
+  await a.tick(); // a renews
+  t += 60000;
+  assert.equal(await b.tick(), false, 'renewed 60 s ago: still a');
+  t += 20000; // a crashed: 80 s since its last renewal
+  assert.equal(await b.tick(), true, 'b takes over a stale lease');
+  assert.equal(a.holds(), false);
+  await b.release();
+  assert.equal(await a.tick(), true, 'released: a takes it at once');
+});
 
 // --- matcher ---------------------------------------------------------------
 test('normalizeName folds case, accents, apostrophes and punctuation', () => {
@@ -34,8 +58,106 @@ test('normalizeName folds case, accents, apostrophes and punctuation', () => {
 });
 
 test('nameVariants tries without parentheses and both +N orders', () => {
-  assert.deepEqual(nameVariants('Longsword +1'), ['longsword +1', '+1 longsword']);
+  assert.deepEqual(nameVariants('Longsword +1').slice(0, 2), ['longsword +1', '+1 longsword'], 'as written first, then the +N order');
   assert.ok(nameVariants('Rope, Hempen (50 feet)').includes('rope hempen'));
+});
+
+test('matchDefinition: D&D Beyond\'s "Noun, Adjective" order and plural names (seen live on Bildrath\'s stock)', () => {
+  const index = buildIndex([
+    { id: 15, entityTypeId: 1, name: 'Crossbow, Light' },
+    { id: 38, entityTypeId: 2, name: 'Clothes, Common', isLegacy: true },
+    { id: 62, entityTypeId: 2, name: 'Mirror, Steel', isLegacy: true },
+    { id: 3, entityTypeId: 1, name: 'Crossbow Bolts', isLegacy: true },
+    { id: 500, entityTypeId: 2, name: 'Light Hammer' }
+  ]);
+  const id = (name) => matchDefinition({ name }, index, MODULE_ID)?.id ?? null;
+  assert.equal(id('Light Crossbow'), 15);
+  assert.equal(id('Common Clothes'), 38);
+  assert.equal(id('Steel Mirror'), 62);
+  assert.equal(id('Crossbow Bolt'), 3);
+  assert.equal(id('Light Hammer'), 500, 'the name as written still wins');
+  assert.equal(id('Bag of Holding'), null);
+  const potions = buildIndex([{ id: 5133, entityTypeId: 1, name: 'Potion of Healing (Greater)' }, { id: 5134, entityTypeId: 1, name: 'Potion of Healing (Superior)' }]);
+  assert.equal(matchDefinition({ name: 'Potion of Greater Healing' }, potions, MODULE_ID)?.id, 5133);
+  assert.equal(matchDefinition({ name: 'Potion of Superior Healing' }, potions, MODULE_ID)?.id, 5134);
+});
+
+test('matchDefinition: armor, +N, ammunition and other D&D Beyond forms (seen in a run over the dnd5e compendiums)', () => {
+  const names = ['Padded', 'Leather', 'Studded Leather', 'Plate', 'Leather, +1', 'Plate, +2', 'Studded Leather, +3', 'Adamantine Plate', 'Mithral Half Plate',
+    'Arrows, +1', 'Sling Bullets, +2', 'Crossbow Bolts, +1', 'Crossbow, Hand, +2', 'Horn of Valhalla (Brass)', 'Holy Water', 'Rope, Hempen (50 feet)', 'Playing Cards', 'Ink', 'Armor of Resistance'];
+  const index = buildIndex(names.map((name, i) => ({ id: 100 + i, entityTypeId: 1, name })));
+  const got = (name) => { const m = matchDefinition({ name }, index, MODULE_ID); return m ? names[m.id - 100] : null; };
+  assert.equal(got('Padded Armor'), 'Padded');
+  assert.equal(got('Studded Leather Armor'), 'Studded Leather');
+  assert.equal(got('Leather Armor +1'), 'Leather, +1');
+  assert.equal(got('Plate Armor +2'), 'Plate, +2');
+  assert.equal(got('Studded Leather Armor +3'), 'Studded Leather, +3');
+  assert.equal(got('Adamantine Plate Armor'), 'Adamantine Plate');
+  assert.equal(got('Mithral Half Plate Armor'), 'Mithral Half Plate');
+  assert.equal(got('Arrow +1'), 'Arrows, +1');
+  assert.equal(got('Sling Bullet +2'), 'Sling Bullets, +2');
+  assert.equal(got('Crossbow Bolt +1'), 'Crossbow Bolts, +1');
+  assert.equal(got('Hand Crossbow +2'), 'Crossbow, Hand, +2');
+  assert.equal(got('Brass Horn of Valhalla'), 'Horn of Valhalla (Brass)');
+  assert.equal(got('Flask of Holy Water'), 'Holy Water');
+  assert.equal(got('Hempen Rope (50 ft.)'), 'Rope, Hempen (50 feet)');
+  assert.equal(got('Playing Cards Set'), 'Playing Cards');
+  assert.equal(got('Ink Bottle'), 'Ink');
+  assert.equal(got('Leather'), 'Leather', 'as written still wins');
+  assert.equal(got('Chess Set'), null);
+  assert.equal(got('Bag of Sand'), null);
+});
+
+test('matchDefinition: the last stragglers (armor of X, lengths, aliases for gear D&D Beyond names its own way)', () => {
+  const names = ['Armor of Resistance', 'Armor of Gleaming, Half Plate', 'String', 'Jug or Pitcher', 'Flask or Tankard', 'Map or Scroll Case', 'Elemental Gem (Blue Sapphire)', 'Elemental Gem (Yellow Diamond)', 'Elemental Gem (Red Corundum)', 'Elemental Gem (Emerald)', 'Little Bag of Sand', 'Dragonchess Set', 'Book'];
+  const index = buildIndex(names.map((name, i) => ({ id: 300 + i, entityTypeId: 2, name })));
+  const got = (name) => { const m = matchDefinition({ name }, index, MODULE_ID); return m ? names[m.id - 300] : null; };
+  assert.equal(got('Padded Armor of Resistance'), 'Armor of Resistance');
+  assert.equal(got('Half Plate Armor of Gleaming'), 'Armor of Gleaming, Half Plate');
+  assert.equal(got('String, 10 ft.'), 'String');
+  assert.equal(got('Pitcher'), 'Jug or Pitcher');
+  assert.equal(got('Tankard'), 'Flask or Tankard');
+  assert.equal(got('Scroll Case'), 'Map or Scroll Case');
+  assert.equal(got('Map Case'), 'Map or Scroll Case');
+  assert.equal(got('Elemental Gem of Air'), 'Elemental Gem (Blue Sapphire)');
+  assert.equal(got('Elemental Gem of Earth'), 'Elemental Gem (Yellow Diamond)');
+  assert.equal(got('Elemental Gem of Fire'), 'Elemental Gem (Red Corundum)');
+  assert.equal(got('Elemental Gem of Water'), 'Elemental Gem (Emerald)');
+  assert.equal(got('Bag of Sand'), 'Little Bag of Sand');
+  assert.equal(got('Chess Set'), 'Dragonchess Set');
+  assert.equal(got('Book of Lore'), 'Book');
+  assert.equal(got('Prayer Book'), 'Book');
+  assert.equal(got('Book'), 'Book');
+});
+
+test('unitFactor: ammunition and full stacks count pieces (2024 Arrows ×20 at 1 gp are 20 arrows, not 400)', () => {
+  const ARROWS = { bundleSize: 20, cost: 1 };
+  assert.equal(unitFactor({ type: 'consumable', system: { type: { value: 'ammo' }, quantity: 20, price: { value: 1, denomination: 'gp' } } }, ARROWS), 1);
+  assert.equal(unitFactor({ type: 'consumable', system: { type: { value: 'ammo' }, quantity: 1, price: { value: 1, denomination: 'gp' } } }, ARROWS), 1);
+  assert.equal(unitFactor({ type: 'loot', system: { quantity: 10, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 10, cost: 1 }), 1, '2024 Spikes, Iron ×10');
+  assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 1000, cost: 1 }), 1000, '2024 Ball Bearings: one pouch');
+  assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 20, cost: 1 }), 20, '2024 Caltrops: one bag');
+  // One 2024 iron spike bought from a merchant: its compendium source is a stack of 10, so Foundry counts spikes.
+  assert.equal(unitFactor({ type: 'loot', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 10, cost: 1 }, { sourceQuantity: 10 }), 1);
+  assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 1000, cost: 1 }, { sourceQuantity: 1 }), 1000, 'a pouch whose source is one pouch');
+  const op = planCreate({ _id: 's1', name: 'Spikes, Iron', type: 'loot', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, CHAR, { definition: { id: 9, entityTypeId: 2, stackable: true, bundleSize: 10, cost: 1 }, sourceQuantity: 10 }).op;
+  assert.equal(op.definition.factor, undefined);
+});
+
+test('matchDefinition by flag also gets how D&D Beyond stacks it from the catalog (seen live: Stake ×3 → 9)', () => {
+  const index = buildIndex([{ id: 206, entityTypeId: 2103445194, name: 'Stake', stackable: true, bundleSize: 3, cost: 0 }, { id: 4607, entityTypeId: 112130694, name: 'Cloak of Protection', stackable: false, bundleSize: 1 }]);
+  const stake = matchDefinition({ name: 'Stake (Wooden)', flags: { ddbimporter: { definitionId: 206, definitionEntityTypeId: 2103445194 } } }, index, MODULE_ID);
+  assert.deepEqual([stake.id, stake.source, stake.stackable, stake.bundleSize], [206, 'ddbimporter', true, 3]);
+  const cloak = matchDefinition({ name: 'x', flags: { [MODULE_ID]: { definition: { id: 4607, entityTypeId: 112130694 } } } }, index, MODULE_ID);
+  assert.equal(cloak.stackable, false);
+  assert.equal(matchDefinition({ name: 'x', flags: { ddbimporter: { definitionId: 1, definitionEntityTypeId: 2 } } }, null, MODULE_ID).stackable, undefined, 'no index: flag only');
+});
+
+test('matchDefinition by name carries how D&D Beyond stacks the item', () => {
+  const index = buildIndex([{ id: 437, entityTypeId: 2, name: 'Torch', stackable: true, bundleSize: 1 }]);
+  const m = matchDefinition({ name: 'Torch' }, index, MODULE_ID);
+  assert.equal(m.stackable, true);
+  assert.equal(m.bundleSize, 1);
 });
 
 test('buildIndex: homebrew > current > legacy for a shared name', () => {
@@ -94,6 +216,28 @@ test('planCreate: definition -> add; unmatched -> custom or skip; quantity 0 and
   assert.equal(planCreate(rope, null, { definition: null }).op, null);
 });
 
+test('planCreate: an unidentified item goes as a custom item under its unidentified name, never its real definition', () => {
+  const cane = {
+    _id: 'u1', name: 'Unidentified Rapier', type: 'weapon',
+    system: { quantity: 1, identified: false, unidentified: { name: 'Unidentified Rapier', description: 'Rapier' }, description: { value: '<p>Secret</p>' }, price: { value: 500, denomination: 'gp' } },
+    flags: { ddbimporter: { definitionId: 5849109, definitionEntityTypeId: 112130694 } }
+  };
+  const { op } = planCreate(cane, CHAR, { definition: { id: 5849109, entityTypeId: 112130694 } });
+  assert.equal(op.definition, undefined);
+  assert.equal(op.custom.name, 'Unidentified Rapier');
+  assert.equal(op.custom.description, 'Rapier');
+  assert.equal(op.custom.cost, null, 'the price would give it away');
+  assert.equal(refOf(cane, MODULE_ID).definitionId, null);
+  assert.equal(planCreate(cane, CHAR, { definition: null, unmatched: 'skip' }).op.custom.name, 'Unidentified Rapier', 'sent even when unmatched items are skipped');
+});
+
+test('planUpdate: identifying an item (or hiding it again) replaces it on D&D Beyond; not taken for an import', () => {
+  const data = { _id: 'u1', name: 'Raven Skull Cane', type: 'weapon', system: { quantity: 1, identified: true } };
+  const changes = { system: { identified: true } };
+  assert.equal(isForeignItemUpdate(changes), false);
+  assert.deepEqual(planUpdate(data, changes, CHAR, { moduleId: MODULE_ID }).map((o) => o.kind), ['replace']);
+});
+
 test('planUpdate: quantity with delta, 0 removes, unchanged is nothing, equipped only for characters', () => {
   const [q] = planUpdate(rope, { system: { quantity: 5 } }, CHAR, { ...opts, previousQuantity: 2 });
   assert.deepEqual([q.kind, q.quantity, q.delta], ['quantity', 5, 3]);
@@ -121,6 +265,22 @@ test('planCurrency: delta from the previous purse, nothing when nothing moved', 
   assert.equal(planCurrency({ gp: 5 }, { system: { currency: { gp: 5 } } }, CHAR, { gp: 5 }), null);
   assert.equal(planCurrency({ gp: 5 }, { system: { currency: { gp: 5 } } }, CHAR).delta, null);
   assert.equal(planCurrency({ gp: 1 }, { system: { attributes: {} } }, CHAR), null);
+});
+
+test('planCurrency without electrum: ep goes as 5 sp each (seen live: Item Piles gave change as 1 ep)', () => {
+  // Bought Rations (5 sp) with only gold: Item Piles took 1 gp and gave 1 ep back.
+  const op = planCurrency({ gp: 1050, ep: 1, sp: 0 }, { system: { currency: { gp: 1050, ep: 1 } } }, CHAR, { gp: 1051, ep: 0, sp: 0 }, { electrum: false });
+  assert.deepEqual(op.coins, { cp: 0, sp: 5, ep: 0, gp: 1050, pp: 0 });
+  assert.deepEqual(op.delta, { cp: 0, sp: 5, ep: 0, gp: -1, pp: 0 });
+  assert.equal(op.foldElectrum, true);
+  // with electrum (the default) nothing changes
+  assert.deepEqual(planCurrency({ gp: 1050, ep: 1 }, { system: { currency: { ep: 1 } } }, CHAR, { gp: 1051 }).delta.ep, 1);
+});
+
+test('engine currency without electrum: electrum already on D&D Beyond is folded into silver', async () => {
+  const { engine, ddb } = fakeDeps({ currencies: { cp: 0, sp: 2, ep: 3, gp: 10, pp: 0 } });
+  await engine.run({ kind: 'currency', characterId: 111, scope: 'character', destination: { id: 111, typeId: ENTITY_TYPES.CHARACTER }, coins: { cp: 0, sp: 0, ep: 0, gp: 9, pp: 0 }, delta: { cp: 0, sp: 0, ep: 0, gp: -1, pp: 0 }, foldElectrum: true });
+  assert.deepEqual(ddb.currencies, { cp: 0, sp: 17, ep: 0, gp: 9, pp: 0 });
 });
 
 test('foreign updates: an import touches more than inventory fields', () => {
@@ -169,6 +329,47 @@ test('SyncQueue: one lane per character, in order, merges waiting ops', async ()
   release();
   await q.idle();
   assert.deepEqual(seen, ['9:', '1:', '3:3']);
+});
+
+test('SyncQueue: a change never jumps over a waiting removal of the same item (used up to 0, then bought again)', async () => {
+  const ran = [];
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const q = new SyncQueue(async (op) => {
+    if (op.kind === 'block') await gate;
+    ran.push(`${op.kind}${op.quantity ?? ''}`);
+  }, { coalesceKey, merge: mergeOps });
+  q.push({ kind: 'block', characterId: 1 });
+  q.push({ kind: 'quantity', itemId: 'a', characterId: 1, quantity: 2, delta: -1 });
+  q.push({ kind: 'remove', itemId: 'a', characterId: 1, quantity: 2 });
+  const done = q.push({ kind: 'quantity', itemId: 'a', characterId: 1, quantity: 1, delta: 1 });
+  release();
+  await done;
+  assert.deepEqual(ran, ['block', 'quantity2', 'remove2', 'quantity1']);
+});
+
+test('SyncQueue: snapshot for a reload; restore replays waiting ops, keeps an interrupted one for retry', async () => {
+  const changes = [];
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const q = new SyncQueue(async (op) => { if (op.kind === 'block') await gate; }, { coalesceKey, merge: mergeOps, onChange: () => changes.push(1) });
+  q.push({ kind: 'block', characterId: 1 });
+  q.push({ kind: 'quantity', itemId: 'a', characterId: 1, quantity: 2, delta: 1 });
+  const snap = JSON.parse(JSON.stringify(q.snapshot()));
+  assert.deepEqual(snap.running.map((o) => o.kind), ['block']);
+  assert.deepEqual(snap.pending.map((o) => o.kind), ['quantity']);
+  assert.ok(changes.length >= 2, 'every change is reported');
+  release();
+  await q.idle();
+  assert.deepEqual(q.snapshot(), { running: [], pending: [], failed: [] });
+
+  const ran = [];
+  const q2 = new SyncQueue(async (op) => ran.push(op.kind), {});
+  const n = q2.restore(snap);
+  await q2.idle();
+  assert.deepEqual(ran, ['quantity'], 'waiting ops run');
+  assert.equal(n.replayed, 1);
+  assert.deepEqual(q2.failed.map((f) => [f.op.kind, /reload/.test(f.error)]), [['block', true]], 'the op that was running is kept, not re-sent');
 });
 
 test('SyncQueue: failures are kept and can be retried', async () => {
@@ -228,13 +429,18 @@ test('looksLikeImport: only big bursts of DDB-imported items', () => {
   assert.equal(looksLikeImport(imported, 8), true);
   assert.equal(looksLikeImport(loot, 8), false);
   assert.equal(looksLikeImport(imported.slice(0, 5), 8), false);
+  // Seen in the CoS world: items imported into a compendium carry ddbimporter.id 0 (no character row).
+  // A loot pile of them is loot, not a sheet rebuild.
+  const compendiumLoot = Array.from({ length: 12 }, () => ({ flags: { ddbimporter: { id: 0, definitionId: 5849109 } } }));
+  assert.equal(looksLikeImport(compendiumLoot, 8), false);
 });
 
 // --- engine ----------------------------------------------------------------
 function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0 }, responses = {}, dry = false, mode = 'delta', verify = true, planAdd = null } = {}) {
   const calls = [];
   const store = new Map();
-  const ddb = { rows: rows.map((r) => ({ ...r })), currencies: { ...currencies }, nextId: 5000 };
+  const ddb = { rows: rows.map((r) => ({ ...r })), currencies: { ...currencies }, nextId: 5000, party: { rows: [], currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 } } };
+  const listOf = (id) => (ddb.rows.some((r) => r.id === id) ? ddb.rows : ddb.party.rows);
   const client = {
     async call(characterId, op, payload) {
       calls.push({ characterId, op, payload });
@@ -243,25 +449,37 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
         if (r) return r;
       }
       if (op === 'read') return { success: true, data: { inventory: ddb.rows.map((r) => ({ ...r })), currencies: { ...ddb.currencies } } };
+      if (op === 'partyRead') return { success: true, data: { campaignId: payload.campaignId, inventory: ddb.party.rows.map((r) => ({ ...r })), currencies: { ...ddb.party.currencies } } };
       if (op === 'add' || op === 'customItem') {
         const e = payload.equipment?.[0] ?? payload;
         const row = { id: ddb.nextId++, definitionId: e.entityId ?? null, name: payload.name ?? 'x', quantity: e.quantity };
-        if (!e.containerEntityTypeId) ddb.rows.push(row);
+        (e.containerEntityTypeId ? ddb.party.rows : ddb.rows).push(row);
         return { success: true, data: { addItems: [row] } };
       }
-      if (op === 'quantity') ddb.rows.find((r) => r.id === payload.id).quantity = payload.quantity;
+      if (op === 'quantity') listOf(payload.id).find((r) => r.id === payload.id).quantity = payload.quantity;
       if (op === 'remove') {
-        const i = ddb.rows.findIndex((r) => r.id === payload.id);
+        const list = listOf(payload.id);
+        const i = list.findIndex((r) => r.id === payload.id);
         if (i === -1) return { success: false, ddbStatus: 404, message: 'Item not found' };
-        ddb.rows.splice(i, 1);
+        list.splice(i, 1);
+      }
+      if (op === 'customItemRemove') {
+        ddb.rows = ddb.rows.filter((r) => r.customItemId !== payload.id && r.id !== payload.mappingId);
+        ddb.party.rows = ddb.party.rows.filter((r) => r.customItemId !== payload.id && r.id !== payload.mappingId);
       }
       if (op === 'equipped') ddb.rows.find((r) => r.id === payload.id).equipped = payload.value;
-      if (op === 'currency') for (const c of ['cp', 'sp', 'ep', 'gp', 'pp']) if (payload[c] !== undefined) ddb.currencies[c] = payload[c];
+      if (op === 'currency') {
+        const purse = payload.destinationEntityTypeId === ENTITY_TYPES.CAMPAIGN ? ddb.party.currencies : ddb.currencies;
+        for (const c of ['cp', 'sp', 'ep', 'gp', 'pp']) if (payload[c] !== undefined) purse[c] = payload[c];
+      }
       return { success: true, data: {} };
     }
   };
   client.read = (id) => client.call(id, 'read');
   const missing = new Set();
+  const customs = new Map();
+  const carriers = new Map();
+  const stacks = new Map();
   const ids = {
     get: (k) => (store.has(k) ? { ddbId: store.get(k) } : null),
     set: async (k, v) => {
@@ -273,8 +491,22 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
       missing.add(k);
     },
     release: (k) => missing.delete(k),
+    unlink: async (k) => {
+      store.delete(k);
+      missing.delete(k);
+      customs.delete(k);
+    },
+    customOf: (k) => customs.get(k) ?? null,
+    stackOf: (k) => stacks.get(k) ?? null,
+    setStack: async (k, v) => (v ? stacks.set(k, v) : stacks.delete(k)),
+    setCustom: async (k, v, carrier) => {
+      customs.set(k, v);
+      if (carrier) carriers.set(k, carrier);
+    },
+    customCarrierOf: (k) => carriers.get(k) ?? null,
     knownMissing: (k) => missing.has(k),
-    isClaimed: (id, op) => [...store.entries()].some(([k, v]) => v === id && k !== op.itemId)
+    isClaimed: (id, op) =>
+      [...store.entries()].some(([k, v]) => v === id && k !== op.itemId) || [...stacks.entries()].some(([k, v]) => k !== op.itemId && v.rows?.includes(id))
   };
   const logs = [];
   const engine = new SyncEngine({
@@ -287,7 +519,7 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
     verify: () => verify,
     sleep: async () => {}
   });
-  return { engine, calls, store, logs, ddb, missing, writes: () => calls.filter((c) => c.op !== 'read') };
+  return { engine, calls, store, logs, ddb, missing, writes: () => calls.filter((c) => c.op !== 'read' && c.op !== 'partyRead') };
 }
 
 const addOp = (target = CHAR) => planCreate(rope, target, { definition: { id: 3, entityTypeId: 20 } }).op;
@@ -314,14 +546,119 @@ test('engine add: no row id in the answer -> found by reading, newest unclaimed 
   assert.equal(store.get('i1'), 5000);
 });
 
-test('engine add to the party: campaign container; custom items carry partyId; no reads', async () => {
-  const { engine, calls } = fakeDeps();
+test('engine add: D&D Beyond capped a stackable add (Torch 13 -> 10) -> the quantity is set after the add', async () => {
+  const { engine, ddb, calls } = fakeDeps({ responses: {} });
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    if (op === 'add') payload = { ...payload, equipment: [{ ...payload.equipment[0], quantity: Math.min(10, payload.equipment[0].quantity) }] };
+    return orig(cid, op, payload);
+  })(engine.client.call);
+  const op = planCreate({ ...rope, name: 'Torch', system: { quantity: 13 } }, CHAR, { definition: { id: 437, entityTypeId: 2, stackable: true, bundleSize: 1 } }).op;
+  await engine.run(op);
+  assert.equal(ddb.rows[0].quantity, 13);
+  assert.deepEqual(calls.filter((c) => c.op === 'quantity').map((c) => c.payload), [{ id: ddb.rows[0].id, quantity: 13 }]);
+});
+
+test('engine add: no quantity fix-up without stacking info (an item linked by flag)', async () => {
+  const { engine, calls } = fakeDeps({ verify: false });
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    if (op === 'add') payload = { ...payload, equipment: [{ ...payload.equipment[0], quantity: 1 }] };
+    return orig(cid, op, payload);
+  })(engine.client.call);
+  await engine.run(planCreate({ ...rope, system: { quantity: 3 } }, CHAR, { definition: { id: 3, entityTypeId: 20 } }).op);
+  assert.equal(calls.filter((c) => c.op === 'quantity').length, 0);
+});
+
+/** D&D Beyond's add as seen live: bundles, at most 10 stored; a non-stackable item gets one row per copy. */
+function ddbLikeAdd(engine, ddb, defs, calls = []) {
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    if (op !== 'add') return orig(cid, op, payload);
+    calls.push({ characterId: cid, op, payload });
+    const e = payload.equipment[0];
+    const d = defs[e.entityId];
+    const made = [];
+    const n = Math.min(10, e.quantity);
+    for (let i = 0; i < (d.stackable ? 1 : n); i++) {
+      const row = { id: ddb.nextId++, definitionId: e.entityId, name: d.name, quantity: d.stackable ? n * (d.bundleSize ?? 1) : 1 };
+      if (!e.containerEntityTypeId) ddb.rows.push(row);
+      made.push(row);
+    }
+    return { success: true, data: { addItems: made } };
+  })(engine.client.call);
+}
+const DAGGER = { id: 4, entityTypeId: 1, name: 'Dagger', stackable: false, bundleSize: 1, cost: 2 };
+const BEARINGS = { id: 406, entityTypeId: 2, name: 'Ball Bearings', stackable: true, bundleSize: 1000, cost: 1 };
+const BOLTS = { id: 3, entityTypeId: 1, name: 'Crossbow Bolts', stackable: true, bundleSize: 20, cost: 1 };
+const daggerItem = (q) => ({ _id: 'd1', name: 'Dagger', type: 'weapon', system: { quantity: q, price: { value: 2, denomination: 'gp' } } });
+
+test('unitFactor: a Foundry price near the cost per bundle counts bundles, near the cost per unit counts units', () => {
+  assert.equal(unitFactor({ system: { price: { value: 1, denomination: 'gp' } } }, BEARINGS), 1000);
+  assert.equal(unitFactor({ system: { price: { value: 5, denomination: 'cp' } } }, BOLTS), 1);
+  assert.equal(unitFactor({ system: {} }, BEARINGS), 1, 'no price: units');
+  assert.equal(unitFactor({ system: { price: { value: 1, denomination: 'gp' } } }, { bundleSize: 1, cost: 1 }), 1);
+});
+
+test('engine: a non-stackable stack is one D&D Beyond row per copy (Dagger ×3 → 3 rows), and they follow the quantity', async () => {
+  const { engine, ddb, store } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 4: DAGGER });
+  ddb.rows.push({ id: 10, definitionId: 4, name: 'Dagger', quantity: 1 }); // a player's own dagger
+  await engine.run(planCreate(daggerItem(3), CHAR, { definition: DAGGER }).op);
+  const mine = engine.ids.stackOf('d1').rows;
+  assert.equal(mine.length, 3);
+  assert.equal(ddb.rows.filter((r) => r.definitionId === 4).length, 4);
+  assert.equal(store.get('d1'), mine[0]);
+  await engine.run({ kind: 'quantity', itemId: 'd1', name: 'Dagger', characterId: 111, scope: 'character', quantity: 1, delta: -2, previousQuantity: 3 });
+  assert.deepEqual(engine.ids.stackOf('d1').rows, [mine[0]]);
+  assert.equal(ddb.rows.filter((r) => r.definitionId === 4).length, 2);
+  await engine.run({ kind: 'quantity', itemId: 'd1', name: 'Dagger', characterId: 111, scope: 'character', quantity: 2, delta: 1, previousQuantity: 1 });
+  assert.equal(engine.ids.stackOf('d1').rows.length, 2);
+  await engine.run({ kind: 'remove', itemId: 'd1', name: 'Dagger', characterId: 111, scope: 'character', quantity: 2 });
+  assert.deepEqual(ddb.rows.map((r) => r.id), [10], "only the player's own dagger is left");
+  assert.equal(engine.ids.stackOf('d1'), null);
+});
+
+test('engine: a "non-stackable" item that D&D Beyond stacks in one row (Piton ×4) is a plain stack', async () => {
+  const { engine, ddb, store } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 67: { name: 'Piton', stackable: true } }); // what D&D Beyond actually did
+  await engine.run(planCreate({ _id: 'p1', name: 'Piton', type: 'consumable', system: { quantity: 4 } }, CHAR, { definition: { id: 67, entityTypeId: 2, stackable: false, bundleSize: 1 } }).op);
+  assert.equal(engine.ids.stackOf('p1'), null);
+  assert.equal(store.get('p1'), ddb.rows[0].id);
+  assert.equal(ddb.rows[0].quantity, 4);
+});
+
+test('engine: more than 10 non-stackable copies are added in batches of 10', async () => {
+  const { engine, ddb, calls } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 4: DAGGER }, calls);
+  await engine.run(planCreate(daggerItem(13), CHAR, { definition: DAGGER }).op);
+  assert.deepEqual(calls.filter((c) => c.op === 'add').map((c) => c.payload.equipment[0].quantity), [10, 3]);
+  assert.equal(engine.ids.stackOf('d1').rows.length, 13);
+});
+
+test('engine: a bundle counted in bags (Ball Bearings ×1 = 1000) and in pieces (Crossbow Bolt ×40 = 40)', async () => {
+  const { engine, ddb, calls } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 406: BEARINGS, 3: BOLTS }, calls);
+  const bag = { _id: 'b1', name: 'Ball Bearings', type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } };
+  await engine.run(planCreate(bag, CHAR, { definition: BEARINGS }).op);
+  assert.equal(ddb.rows.find((r) => r.definitionId === 406).quantity, 1000);
+  assert.deepEqual(engine.ids.stackOf('b1'), { factor: 1000 });
+  await engine.run({ kind: 'quantity', itemId: 'b1', name: 'Ball Bearings', characterId: 111, scope: 'character', quantity: 2, delta: 1, previousQuantity: 1 });
+  assert.equal(ddb.rows.find((r) => r.definitionId === 406).quantity, 2000);
+  const bolts = { _id: 'c1', name: 'Crossbow Bolt', type: 'consumable', system: { quantity: 40, price: { value: 5, denomination: 'cp' } } };
+  await engine.run(planCreate(bolts, CHAR, { definition: BOLTS }).op);
+  assert.equal(calls.filter((c) => c.op === 'add').at(-1).payload.equipment[0].quantity, 2, 'two bundles of 20');
+  assert.equal(ddb.rows.find((r) => r.definitionId === 3).quantity, 40);
+  assert.equal(engine.ids.stackOf('c1'), null);
+});
+
+test('engine add to the party: campaign container; custom items carry partyId; verified with partyRead', async () => {
+  const { engine, writes, calls, ddb } = fakeDeps();
   await engine.run(addOp(PARTY));
-  assert.deepEqual(calls[0].payload.equipment[0], { entityId: 3, entityTypeId: 20, quantity: 2, containerEntityId: 999, containerEntityTypeId: ENTITY_TYPES.CAMPAIGN });
+  assert.deepEqual(writes()[0].payload.equipment[0], { entityId: 3, entityTypeId: 20, quantity: 2, containerEntityId: 999, containerEntityTypeId: ENTITY_TYPES.CAMPAIGN });
   await engine.run(planCreate(rope, PARTY, { definition: null }).op);
-  assert.equal(calls[1].op, 'customItem');
-  assert.equal(calls[1].payload.partyId, 999);
-  assert.equal(calls.filter((c) => c.op === 'read').length, 0);
+  assert.equal(writes()[1].op, 'customItem');
+  assert.equal(writes()[1].payload.partyId, 999);
+  assert.equal(calls.filter((c) => c.op === 'read').length, 0, 'never the character read for the party');
+  assert.ok(calls.some((c) => c.op === 'partyRead' && c.payload.campaignId === 999));
+  assert.equal(ddb.party.rows.length, 2);
 });
 
 test('engine quantity in delta mode keeps what a player changed on D&D Beyond', async () => {
@@ -397,15 +734,82 @@ test('engine remove on the party uses the stored id only', async () => {
   assert.deepEqual(calls.map((c) => c.op), ['remove']);
 });
 
-test('engine currency: delta applied to D&D Beyond coins, never below 0; party is absolute', async () => {
+test('engine add to the party without a row id: the row is found by reading the party, never a copied stale id', async () => {
+  // Item Piles copies flags: the trinket moved to the party still carries the character's old row id.
+  const { engine, calls, store, ddb } = fakeDeps();
+  store.set('i1', 1029);
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    const r = await orig(cid, op, payload);
+    return op === 'add' ? { success: true, data: {} } : r;
+  })(engine.client.call);
+  await engine.run(addOp(PARTY));
+  const row = ddb.party.rows[0].id;
+  assert.equal(store.get('i1'), row, 'linked to the new party row, not 1029');
+  await engine.run({ kind: 'remove', itemId: 'i1', name: 'Rope', characterId: 111, scope: 'party', container: PARTY.container, quantity: 2 });
+  assert.deepEqual(calls.filter((c) => c.op === 'remove').map((c) => c.payload.id), [row]);
+  assert.equal(ddb.party.rows.length, 0);
+});
+
+test('engine: a party custom item is deleted through the carrier it was created with, also after the carrier changed', async () => {
+  const { engine, calls, ddb } = fakeDeps();
+  await engine.run(planCreate({ _id: 'b1', name: 'Bonegrinder Bell', type: 'loot', system: { quantity: 1 } }, PARTY, { definition: null }).op);
+  const row = ddb.party.rows[0];
+  row.customItemId = 3900; // what a party read shows for it
+  const newCarrier = { ...PARTY, characterId: 222 };
+  await engine.run({ kind: 'remove', itemId: 'b1', name: 'Bonegrinder Bell', characterId: newCarrier.characterId, scope: 'party', container: newCarrier.container, quantity: 1 });
+  const del = calls.find((c) => c.op === 'customItemRemove');
+  assert.equal(del.characterId, 111, 'the custom item lives on the old carrier');
+  assert.equal(del.payload.partyId, 999);
+});
+
+test('engine: an older proxy without partyRead -> the party is written without reading, with one warning', async () => {
+  const { engine, writes, logs, ddb } = fakeDeps({ responses: { partyRead: () => ({ success: false, message: 'Unknown inventory operation "partyRead"' }) } });
+  await engine.run(addOp(PARTY));
+  await engine.run({ kind: 'currency', characterId: 111, scope: 'party', destination: { id: 999, typeId: ENTITY_TYPES.CAMPAIGN }, coins: { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }, delta: { gp: 7 } });
+  assert.deepEqual(writes().map((w) => w.op), ['add', 'currency']);
+  assert.equal(ddb.party.currencies.gp, 7, 'absolute, as before partyRead');
+  assert.equal(logs.filter(([l, m]) => l === 'warn' && /partyRead/.test(m)).length, 1);
+});
+
+test('engine: an old party op without its campaign falls back to not reading (and warns on remove)', async () => {
+  const { engine, calls, logs } = fakeDeps();
+  await engine.run({ kind: 'remove', itemId: 'p9', name: 'Rope', characterId: 111, scope: 'party', quantity: 1 });
+  assert.equal(calls.length, 0);
+  assert.ok(logs.some(([l, m]) => l === 'warn' && /left the party/.test(m)));
+});
+
+test('engine remove of a custom item deletes the custom item (CUSTOM_ITEM_DESTROY), not just its row', async () => {
+  const { engine, writes, store } = fakeDeps({ rows: [{ id: 77, definitionId: 0, customItemId: 3700, name: 'Bell', quantity: 1 }] });
+  store.set('c1', 77);
+  await engine.run({ kind: 'remove', itemId: 'c1', name: 'Bell', characterId: 111, scope: 'character', quantity: 1 });
+  assert.deepEqual(writes().map((w) => [w.op, w.payload]), [['customItemRemove', { id: 3700, mappingId: 77 }]]);
+  // party: read with partyRead; the custom id stored at add time is used, with partyId
+  const p = fakeDeps();
+  p.ddb.party.rows.push({ id: 88, definitionId: 0, customItemId: null, name: 'Bell', quantity: 1 });
+  p.store.set('c2', 88);
+  await p.engine.ids.setCustom('c2', 3800);
+  await p.engine.run({ kind: 'remove', itemId: 'c2', name: 'Bell', characterId: 111, scope: 'party', quantity: 1, container: PARTY.container });
+  assert.deepEqual(p.writes().map((w) => [w.op, w.payload]), [['customItemRemove', { id: 3800, mappingId: 88, partyId: 999 }]]);
+});
+
+test('engine remove: an ordinary row with definitionId 0 (as D&D Beyond sends it) is removed as a row', async () => {
+  const { engine, writes, store } = fakeDeps({ rows: [{ id: 810, definitionId: 0, customItemId: null, definition: { id: 437, name: 'Torch' }, name: 'Torch', quantity: 2 }] });
+  store.set('t1', 810);
+  await engine.run({ kind: 'remove', itemId: 't1', name: 'Torch', characterId: 111, scope: 'character', quantity: 2 });
+  assert.deepEqual(writes().map((w) => w.op), ['remove']);
+});
+
+test('engine currency: delta applied to D&D Beyond coins, never below 0; the party too (read with partyRead)', async () => {
   const { engine, writes, ddb } = fakeDeps({ currencies: { cp: 0, sp: 0, ep: 0, gp: 3, pp: 0 } });
   // Foundry 10 -> 5 gp (-5), but the player spent 7 on D&D Beyond already (3 left)
   await engine.run({ kind: 'currency', characterId: 111, scope: 'character', destination: { id: 111, typeId: ENTITY_TYPES.CHARACTER }, coins: { cp: 0, sp: 0, ep: 0, gp: 5, pp: 0 }, delta: { cp: 0, sp: 0, ep: 0, gp: -5, pp: 0 } });
   assert.equal(ddb.currencies.gp, 0);
+  // A player moved 3 gp into the party on D&D Beyond; Foundry's party then gets 7 more.
   const p = fakeDeps();
+  p.ddb.party.currencies.gp = 3;
   await p.engine.run({ kind: 'currency', characterId: 111, scope: 'party', destination: { id: 999, typeId: ENTITY_TYPES.CAMPAIGN }, coins: { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }, delta: { gp: 7 } });
-  assert.deepEqual(p.calls.map((c) => c.op), ['currency']);
-  assert.equal(p.calls[0].payload.gp, 7);
+  assert.equal(p.ddb.party.currencies.gp, 10, "the player's 3 gp are kept");
+  assert.equal(p.ddb.currencies.gp, 10, 'the character purse is untouched');
   assert.ok(writes().length === 1);
 });
 

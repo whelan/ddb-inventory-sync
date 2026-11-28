@@ -25,7 +25,13 @@ const DEV_MACRO_BODY = `// Dev control for DDB Inventory Sync, for a local Claud
 // configure: { module: { proxyUrl, enabled, dryRun, currencyMode, verifyWrites, partyActorId, partyCampaignId, partyCarrierCharacterId, devRuntimeUrl },
 //              ddbSync: { proxyUrl, campaignId, mapping: { "<ddbCharacterId>": "<actor name or id>" } } }
 // module.cobalt accepts only "MOCK" (for the mock) or "" — real cookies are entered by Lars.
-return await game.modules.get('ddb-inventory-sync').dev(scope ?? {});
+// Foundry 14 binds actor/token/character as parameters and leaves them out of scope,
+// so run_macro's { actor: "<name>" } is put back here (names only, never a selected token's actor).
+const __ddbArgs = { ...(scope ?? {}) };
+for (const [k, v] of Object.entries({ actor: typeof actor === 'undefined' ? undefined : actor, token: typeof token === 'undefined' ? undefined : token, character: typeof character === 'undefined' ? undefined : character })) {
+  if (__ddbArgs[k] === undefined && typeof v === 'string') __ddbArgs[k] = v;
+}
+return await game.modules.get('ddb-inventory-sync').dev(__ddbArgs);
 `;
 
 let current = null; // { api, stop }
@@ -36,36 +42,52 @@ export const ready = new Promise((r) => (readyResolve = r));
 
 const moduleEntry = () => game.modules.get(MODULE_ID);
 
-/** Settings-menu launchers (Foundry calls `new type().render(true)`). */
-class DiagnosticsMenu {
-  render() {
-    moduleEntry()
-      .api?.diagnose()
-      .catch((err) => ui.notifications.error(`Diagnostics failed: ${err.message}`));
-    ui.notifications.info('DDB Inventory Sync: diagnostics sent to chat (GM whisper).');
-  }
-}
+/**
+ * Settings-menu launchers. Foundry calls `new type().render(true)`, and since
+ * v13 registerMenu refuses a type that is not a FormApplication/ApplicationV2
+ * subclass (a plain class made init throw, so no settings and no macros
+ * existed). These subclass ApplicationV2 but never open a window: render()
+ * just runs the action. Built in init, when foundry.applications is there.
+ */
+let MENUS = {};
+function buildMenus() {
+  const { ApplicationV2 } = foundry.applications.api;
 
-class SelfTestMenu {
-  async render() {
-    const api = moduleEntry().api;
-    const actors = game.actors.filter((a) => api?.targetFor(a)?.kind === 'character');
-    if (!actors.length) return ui.notifications.warn('No synced characters to test on.');
-    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-    const options = actors.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
-    const actorId = await foundry.applications.api.DialogV2.prompt({
-      window: { title: 'D&D Beyond live self-test' },
-      content: `<p>Writes to the chosen character on D&amp;D Beyond (a test item, one copper, a test custom item, and the party inventory) and removes it all again. Use a test character.</p>
+  class DiagnosticsMenu extends ApplicationV2 {
+    async render() {
+      moduleEntry()
+        .api?.diagnose()
+        .catch((err) => ui.notifications.error(`Diagnostics failed: ${err.message}`));
+      ui.notifications.info('DDB Inventory Sync: diagnostics sent to chat (GM whisper).');
+      return this;
+    }
+  }
+
+  class SelfTestMenu extends ApplicationV2 {
+    async render() {
+      const api = moduleEntry().api;
+      const actors = game.actors.filter((a) => api?.targetFor(a)?.kind === 'character');
+      if (!actors.length) {
+        ui.notifications.warn('No synced characters to test on.');
+        return this;
+      }
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+      const options = actors.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+      const actorId = await foundry.applications.api.DialogV2.prompt({
+        window: { title: 'D&D Beyond live self-test' },
+        content: `<p>Writes to the chosen character on D&amp;D Beyond (a test item, one copper, a test custom item, and the party inventory) and removes it all again. Use a test character.</p>
         <label>Character <select name="actor">${options}</select></label>`,
-      ok: { label: 'Run', callback: (event, button) => button.form.elements.actor.value }
-    }).catch(() => null);
-    if (!actorId) return;
-    ui.notifications.info('DDB Inventory Sync: self-test running…');
-    api.selfTest(game.actors.get(actorId)).catch((err) => ui.notifications.error(`Self-test failed: ${err.message}`));
+        ok: { label: 'Run', callback: (event, button) => button.form.elements.actor.value }
+      }).catch(() => null);
+      if (!actorId) return this;
+      ui.notifications.info('DDB Inventory Sync: self-test running…');
+      api.selfTest(game.actors.get(actorId)).catch((err) => ui.notifications.error(`Self-test failed: ${err.message}`));
+      return this;
+    }
   }
-}
 
-const MENUS = { DiagnosticsMenu, SelfTestMenu };
+  return { DiagnosticsMenu, SelfTestMenu };
+}
 
 async function importRuntime() {
   const devUrl = setting('devRuntimeUrl');
@@ -96,7 +118,7 @@ async function ensureDevMacro() {
   }
 }
 
-const MODULE_SETTINGS = ['proxyUrl', 'enabled', 'dryRun', 'currencyMode', 'verifyWrites', 'partyActorId', 'partyCampaignId', 'partyCarrierCharacterId', 'unmatched', 'syncCurrency', 'syncEquipped', 'devRuntimeUrl', 'debug'];
+const MODULE_SETTINGS = ['proxyUrl', 'enabled', 'dryRun', 'currencyMode', 'verifyWrites', 'partyActorId', 'partyCampaignId', 'partyCarrierCharacterId', 'unmatched', 'syncCurrency', 'useElectrum', 'pullPartyCoins', 'syncEquipped', 'devRuntimeUrl', 'debug'];
 
 /** Apply settings for a test run. Cookies are never set this way: Lars enters them. */
 async function configure({ module = {}, ddbSync = {} } = {}) {
@@ -212,8 +234,10 @@ async function dev(args = {}) {
 }
 
 Hooks.once('init', () => {
-  registerSettings(MENUS);
+  // dev() first: even if settings fail to register, the Dev macro can report why.
   moduleEntry().dev = dev;
+  MENUS = buildMenus();
+  registerSettings(MENUS);
 });
 
 Hooks.once('ready', async () => {

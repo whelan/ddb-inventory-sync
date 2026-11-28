@@ -24,7 +24,7 @@ export const SCENARIO_ITEMS = {
   torch: { name: 'Torch', type: 'consumable', system: { quantity: 3, price: { value: 1, denomination: 'cp' } } },
   trinket: { name: 'DDB Sync Test Trinket', type: 'loot', system: { quantity: 1, price: { value: 1, denomination: 'gp' }, description: { value: '<p>Created by the DDB Inventory Sync scenario test.</p>' } } }
 };
-const TEST_NAMES = new Set(Object.values(SCENARIO_ITEMS).map((i) => i.name));
+export const TEST_NAMES = new Set(Object.values(SCENARIO_ITEMS).map((i) => i.name));
 
 /**
  * @param {object} args  { actor?, otherActor?, live?, only?: string[], keep?: boolean }
@@ -75,7 +75,13 @@ export async function runScenarios(args = {}, deps) {
 
   const want = (key) => !args.only || args.only.includes(key);
   const fixtures = [];
-  const ddbBase = await deps.readDdb(pcTarget.characterId);
+  let ddbBase;
+  try {
+    ddbBase = await deps.readDdb(pcTarget.characterId);
+  } catch (err) {
+    out('Preflight', 'fail', `${err.message} — nothing was changed`);
+    return result({ mode, character: pc.name, log: deps.recentLog() });
+  }
   const foundryBase = purse(pc.system?.currency);
   let failedBefore = deps.failed().length;
 
@@ -180,19 +186,27 @@ export async function runScenarios(args = {}, deps) {
     } else if (want('give')) out('Give to another character', 'info', 'no second synced character');
 
     if (want('party') && party) {
-      const before = mock ? await deps.mockParty() : null;
+      const before = await deps.readParty();
       await ops.give(pc, party, 'DDB Sync Test Trinket', 1);
       await ops.moveCoins(pc, party, { gp: 5 });
       await check('Party stash: trinket and 5 gp from the character');
-      if (mock) {
-        const after = await deps.mockParty();
+      {
+        const after = await deps.readParty();
         const gotItem = after.inventory.some((r) => r.name === 'DDB Sync Test Trinket');
-        out('Party inventory on D&D Beyond', gotItem ? 'ok' : 'fail', `trinket ${gotItem ? 'present' : 'missing'}; party gp ${before?.currencies?.gp ?? 0} → ${after.currencies?.gp ?? 0} (party coins are set absolutely from the party actor)`);
-      } else out('Party inventory on D&D Beyond', 'info', 'cannot be read through a character — look at Party Inventory in the campaign');
+        const gp = (x) => Number(x?.currencies?.gp) || 0;
+        const coinsOk = gp(after) === gp(before) + 5;
+        out('Party inventory on D&D Beyond', gotItem && coinsOk ? 'ok' : 'fail', `trinket ${gotItem ? 'present' : 'missing'}; party gp ${gp(before)} → ${gp(after)} (expected +5)`);
+      }
       const back = pcItem(party, 'DDB Sync Test Trinket');
       if (back) await ops.remove(party, back, deps.quantityOf(back));
       await ops.moveCoins(party, pc, { gp: 5 }).catch(() => {});
       await deps.settle();
+      {
+        const now = await deps.readParty();
+        const left = now.inventory.filter((r) => TEST_NAMES.has(r.name) && !(before?.inventory ?? []).some((b) => b.id === r.id));
+        const coins = (Number(now.currencies?.gp) || 0) === (Number(before?.currencies?.gp) || 0);
+        out('Party inventory cleaned up', left.length || !coins ? 'fail' : 'ok', [left.length ? `left: ${left.map((r) => `${r.name} #${r.id}`).join(', ')}` : '', coins ? '' : `party gp ${before?.currencies?.gp} → ${now.currencies?.gp}`].filter(Boolean).join('; '));
+      }
     } else if (want('party')) out('Party stash', 'info', 'no party actor configured');
   } catch (err) {
     out('Scenario run', 'fail', `stopped: ${err.message}`);

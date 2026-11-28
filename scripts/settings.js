@@ -51,7 +51,7 @@ export function registerSettings(menus = {}) {
   });
   world('currencyMode', {
     name: 'How changes are applied',
-    hint: 'Delta: read the character on D&D Beyond and apply the Foundry change to it, so what a player changed on the D&D Beyond sheet survives. Absolute: overwrite D&D Beyond with the Foundry value. The party inventory is always absolute.',
+    hint: 'Delta: read D&D Beyond (character or party inventory) and apply the Foundry change to it, so what a player changed on the D&D Beyond sheet survives. Absolute: overwrite D&D Beyond with the Foundry value.',
     type: String,
     choices: { delta: 'Delta (recommended)', absolute: 'Absolute' },
     default: 'delta'
@@ -63,6 +63,19 @@ export function registerSettings(menus = {}) {
     default: true
   });
   world('syncCurrency', { name: 'Sync coins', type: Boolean, default: true });
+  world('pullPartyCoins', {
+    name: 'Party purse from D&D Beyond',
+    hint: 'Bring the party\'s coins on D&D Beyond into the Foundry party actor, so gold a player moved there shows in Foundry too. "At world load": once when the GM loads the world. "Always": also after every party coin change (the module reads the party then anyway).',
+    type: String,
+    choices: { off: 'Off', ready: 'At world load', always: 'Always' },
+    default: 'off'
+  });
+  world('useElectrum', {
+    name: 'Electrum pieces (ep)',
+    hint: 'Off if your table does not use electrum: ep in Foundry (e.g. change from Item Piles) goes to D&D Beyond as 5 sp each, and ep already on D&D Beyond is turned into silver at the next coin change. To stop Item Piles giving change in ep at all, also remove EP from Item Piles\' currencies.',
+    type: Boolean,
+    default: true
+  });
   world('syncEquipped', { name: 'Sync equipped / attuned', type: Boolean, default: true });
   world('importBurstLimit', {
     name: 'Import guard',

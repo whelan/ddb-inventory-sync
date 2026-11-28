@@ -62,7 +62,7 @@ test('the module installs the test macro', () => {
 });
 
 test('every Item Piles scenario passes and D&D Beyond is back where it was', async () => {
-  const before = JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies });
+  const before = JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies, custom: mock.state.characters.get(111).customItems });
   const report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena' });
   assert.deepEqual(failures(report), [], JSON.stringify(report.steps, null, 1));
   assert.equal(report.ok, true);
@@ -71,7 +71,7 @@ test('every Item Piles scenario passes and D&D Beyond is back where it was', asy
   for (const expected of ['Merchant: buy a Potion of Healing', 'Merchant: sell one back', 'Loot pile: take everything (torches + a custom item)', 'Give the Dagger to Ismark', 'Party inventory on D&D Beyond', 'Player edits on D&D Beyond, then buys in Foundry', 'Cleanup: D&D Beyond back to where it was']) {
     assert.ok(names.includes(expected), `ran "${expected}"`);
   }
-  assert.equal(JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies }), before);
+  assert.equal(JSON.stringify({ inv: mock.state.characters.get(111).inventory, cur: mock.state.characters.get(111).currencies, custom: mock.state.characters.get(111).customItems }), before);
   assert.equal(game.actors.find((a) => a.name === 'DDB Sync Test Merchant'), undefined, 'fixtures deleted');
   assert.match(F.chat.at(-1).content, /scenarios \(mock\)/);
 });
@@ -111,6 +111,51 @@ test('refuses: dry run on, leftovers on the character', async () => {
   report = await api.runScenarios({ actor: 'Ireena', chat: false });
   assert.match(failures(report)[0].detail, /already carries Torch/);
   await leftover.delete({ [MODULE_ID]: { skip: true } });
+});
+
+test('the actor named in run_macro args is the one tested (Foundry 14 keeps `actor` out of scope)', async () => {
+  const report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ismark', otherActor: 'Ireena', only: [], chat: false });
+  const pre = report.steps.find((s) => s.name === 'Preflight');
+  assert.match(pre.detail, /test character Ismark/, pre.detail);
+  assert.match(pre.detail, /other Ireena/, pre.detail);
+});
+
+test('the runner retries its own D&D Beyond reads on a transient 503 (fault matrix: 503 ×2 → all green)', async () => {
+  mock.state.failures.push({ status: 503, count: 2, op: 'read' });
+  let report;
+  try {
+    report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena', only: ['loot'], chat: false });
+  } finally {
+    mock.state.failures.length = 0;
+  }
+  assert.deepEqual(failures(report), [], JSON.stringify(report.steps, null, 1));
+  assert.equal(report.ok, true);
+});
+
+test('a baseline read that keeps failing is a Preflight ❌, not an exception out of the macro', async () => {
+  mock.state.failures.push({ status: 400, count: 1, op: 'read' });
+  let report;
+  try {
+    report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena', only: ['loot'], chat: false });
+  } finally {
+    mock.state.failures.length = 0;
+  }
+  assert.equal(report.ok, false);
+  assert.equal(failures(report)[0].name, 'Preflight');
+  assert.match(failures(report)[0].detail, /D&D Beyond read failed/);
+});
+
+test('dropRowIds: a party row the add did not answer is found by reading the party and cleaned up', async () => {
+  mock.state.config.dropRowIds = true;
+  let report;
+  try {
+    report = await runMacroLikeTheBridge('DDB Inventory Sync: Test', { actor: 'Ireena', only: ['loot', 'party'], chat: false });
+  } finally {
+    mock.state.config.dropRowIds = false;
+    for (const p of mock.state.party.values()) p.inventory = p.inventory.filter((r) => r.name !== 'DDB Sync Test Trinket');
+  }
+  assert.deepEqual(failures(report), [], JSON.stringify(report.steps, null, 1));
+  assert.ok(report.steps.some((r) => r.name === 'Party inventory cleaned up' && r.status === 'ok'));
 });
 
 test('refuses a real proxy unless live: true and an actor are given', async () => {

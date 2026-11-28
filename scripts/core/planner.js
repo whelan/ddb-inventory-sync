@@ -48,7 +48,7 @@ export function changedPaths(changes, prefix = '') {
 }
 
 const BOOKKEEPING = /^(_id|_stats(\.|$)|flags(\.|$)|sort$|ownership(\.|$))/;
-const ITEM_FIELDS = /^system\.(quantity|equipped|attuned|container)$/;
+const ITEM_FIELDS = /^system\.(quantity|equipped|attuned|container|identified)$/;
 const CURRENCY_FIELDS = /^system\.currency(\.|$)/;
 
 /**
@@ -74,12 +74,22 @@ export function quantityOf(itemData) {
   return Number.isFinite(q) && q > 0 ? q : 0;
 }
 
+/** An unidentified magic item (dnd5e): D&D Beyond must not learn what it really is. */
+export function isUnidentified(itemData) {
+  return itemData?.system?.identified === false;
+}
+
 /** What identifies the item on D&D Beyond when no row id is stored. */
 export function refOf(itemData, moduleId) {
+  if (isUnidentified(itemData)) return { definitionId: null, name: unidentifiedName(itemData) };
   return {
     definitionId: itemData?.flags?.[moduleId]?.definition?.id ?? itemData?.flags?.ddbimporter?.definitionId ?? null,
     name: itemData?.name ?? ''
   };
+}
+
+function unidentifiedName(itemData) {
+  return String(itemData?.system?.unidentified?.name || itemData?.name || 'Unidentified item');
 }
 
 /** Plain-text description for a custom item, trimmed to what D&D Beyond accepts. */
@@ -103,6 +113,29 @@ export function priceInGp(price) {
   return Math.round(value * rate * 100) / 100;
 }
 
+/**
+ * How many D&D Beyond units one Foundry unit is. D&D Beyond counts a bundle
+ * item in units (Ball Bearings: 1000 per bag, Bolts: 20 per bundle), while a
+ * Foundry item may count bags (dnd5e "Ball Bearings", 1 gp) or single pieces
+ * (dnd5e "Crossbow Bolt", 0.05 gp). The price tells which: a Foundry price near
+ * D&D Beyond's cost per bundle means Foundry counts bundles. Ammunition and stacks of a
+ * bundle or more (now, or in the compendium item it came from) always count pieces.
+ */
+export function unitFactor(itemData, definition, { sourceQuantity = null } = {}) {
+  const bundle = definition?.bundleSize;
+  if (!Number.isInteger(bundle) || bundle <= 1) return 1;
+  // Ammunition counts pieces (2024 Arrows ×20 at 1 gp are 20 arrows), and so does a stack that
+  // already holds a bundle or more (2024 Spikes, Iron ×10), or one whose compendium source does
+  // (a single spike bought from a merchant).
+  if (itemData?.system?.type?.value === 'ammo') return 1;
+  if (quantityOf(itemData) >= bundle) return 1;
+  if (Number.isFinite(sourceQuantity) && sourceQuantity >= bundle) return 1;
+  const price = priceInGp(itemData?.system?.price);
+  const cost = Number(definition?.cost);
+  if (price === null || !Number.isFinite(cost) || cost <= 0) return 1;
+  return Math.abs(price - cost) < Math.abs(price - cost / bundle) ? bundle : 1;
+}
+
 function weightOf(itemData) {
   const w = Number(itemData?.system?.weight?.value ?? itemData?.system?.weight);
   return Number.isFinite(w) && w >= 0 ? w : null;
@@ -115,7 +148,7 @@ function weightOf(itemData) {
  * @param {{definition: object|null, unmatched: 'custom'|'skip'}} match
  * @returns {{op: object|null, reason?: string}}
  */
-export function planCreate(itemData, target, { definition, unmatched = 'custom' }) {
+export function planCreate(itemData, target, { definition, unmatched = 'custom', syncEquipped = true, sourceQuantity = null }) {
   if (!target) return { op: null, reason: 'actor is not synced' };
   if (!isPhysical(itemData)) return { op: null, reason: `type "${itemData?.type}" is not inventory` };
   const quantity = quantityOf(itemData);
@@ -127,9 +160,37 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom' 
     characterId: target.characterId,
     scope: target.kind,
     container: target.container,
-    quantity
+    quantity,
+    // Arrives equipped or attuned (armor dragged on, bought and put on before the add went out).
+    ...(syncEquipped && target.kind === 'character' && itemData.system?.equipped ? { equipped: true } : {}),
+    ...(syncEquipped && target.kind === 'character' && itemData.system?.attuned ? { attuned: true } : {})
   };
-  if (definition) return { op: { ...base, definition: { id: definition.id, entityTypeId: definition.entityTypeId } } };
+  if (isUnidentified(itemData)) {
+    // Never the real definition (a DDB Importer flag would put the true item on the player's sheet),
+    // and no price: a custom item under the name and description the players see.
+    const name = unidentifiedName(itemData);
+    return {
+      op: {
+        ...base,
+        name,
+        custom: {
+          name: name.slice(0, 256),
+          description: plainDescription(itemData.system?.unidentified?.description),
+          cost: null,
+          weight: weightOf(itemData)
+        }
+      }
+    };
+  }
+  if (definition) {
+    const def = { id: definition.id, entityTypeId: definition.entityTypeId };
+    // How D&D Beyond stacks it (from the catalog), so the engine can fix up a capped add.
+    if (typeof definition.stackable === 'boolean') def.stackable = definition.stackable;
+    if (Number.isInteger(definition.bundleSize)) def.bundleSize = definition.bundleSize;
+    const factor = unitFactor(itemData, definition, { sourceQuantity });
+    if (factor !== 1) def.factor = factor;
+    return { op: { ...base, definition: def } };
+  }
   if (unmatched === 'skip') return { op: null, reason: `no D&D Beyond item named "${itemData.name}"`, unmatched: true };
   return {
     op: {
@@ -152,7 +213,11 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom' 
 export function planUpdate(itemData, changes, target, { syncEquipped = true, previousQuantity = null, moduleId } = {}) {
   if (!target || !isPhysical(itemData)) return [];
   const ops = [];
-  const ref = { itemId: itemData._id, name: itemData.name, characterId: target.characterId, scope: target.kind, ref: refOf(itemData, moduleId) };
+  const ref = { itemId: itemData._id, name: itemData.name, characterId: target.characterId, scope: target.kind, container: target.container, ref: refOf(itemData, moduleId) };
+  if (has(changes, 'system.identified')) {
+    // Identified (or hidden again): what D&D Beyond shows changes, so the row is replaced.
+    return [{ kind: 'replace', ...ref, quantity: quantityOf(itemData) }];
+  }
   if (has(changes, 'system.quantity')) {
     const quantity = Math.max(0, Math.floor(Number(get(changes, 'system.quantity'))));
     if (Number.isFinite(quantity) && quantity !== previousQuantity) {
@@ -181,6 +246,7 @@ export function planDelete(itemData, target, { moduleId } = {}) {
     name: itemData.name,
     characterId: target.characterId,
     scope: target.kind,
+    container: target.container,
     ref: refOf(itemData, moduleId),
     quantity: quantityOf(itemData) || null
   };
@@ -195,15 +261,22 @@ function purse(currency) {
   return coins;
 }
 
+/** A purse without electrum: each ep becomes 5 sp. */
+export function foldElectrum(coins) {
+  if (!coins) return coins;
+  return { ...coins, sp: (coins.sp ?? 0) + 5 * (coins.ep ?? 0), ep: 0 };
+}
+
 /**
  * A synced actor's coins changed.
  * @param {object} currency  actor.system.currency after the update
  * @param {object} changes   the hook's changes
  * @param {object|null} previous  actor.system.currency before, if known
+ * @param {{electrum?: boolean}} options  electrum false: the table does not use ep, so it goes as silver
  */
-export function planCurrency(currency, changes, target, previous = null) {
+export function planCurrency(currency, changes, target, previous = null, { electrum = true } = {}) {
   if (!target || !has(changes, 'system.currency')) return null;
-  const coins = purse(currency);
+  let coins = purse(currency);
   let delta = null;
   if (previous) {
     const before = purse(previous);
@@ -211,13 +284,18 @@ export function planCurrency(currency, changes, target, previous = null) {
     for (const coin of COINS) delta[coin] = coins[coin] - before[coin];
     if (COINS.every((c) => delta[c] === 0)) return null; // nothing actually moved
   }
+  if (!electrum) {
+    coins = foldElectrum(coins);
+    delta = foldElectrum(delta);
+  }
   return {
     kind: 'currency',
     characterId: target.characterId,
     scope: target.kind,
     destination: { id: target.container.id, typeId: target.container.typeId },
     coins,
-    delta
+    delta,
+    ...(electrum ? {} : { foldElectrum: true })
   };
 }
 

@@ -5,7 +5,7 @@
  * them against the mock proxy.
  */
 import { COINS, ENTITY_TYPES } from './constants.js';
-import { addedRows } from './engine.js';
+import { addedRows, customIdOfRow } from './engine.js';
 import { normalizeName } from './matcher.js';
 
 const step = (name, status, detail = '') => ({ name, status, detail });
@@ -24,7 +24,9 @@ export async function runDiagnostics(ctx) {
   const s = ctx.settings;
   report.push(step('Sync', s.enabled ? (s.dryRun ? 'warn' : 'ok') : 'warn', s.enabled ? (s.dryRun ? 'on, DRY RUN (nothing is written)' : 'on, live') : 'off'));
   report.push(step('Mode', 'info', `${s.currencyMode}${s.verifyWrites ? ', verify writes' : ''}`));
-  report.push(step('This client sends', ctx.isActiveGM ? 'ok' : 'warn', ctx.isActiveGM ? 'active GM' : 'not the active GM — another GM client sends'));
+  if (!ctx.isActiveGM) report.push(step('This client sends', 'warn', 'not the active GM — another GM client sends'));
+  else if (ctx.isSender === false) report.push(step('This client sends', 'info', 'another tab or device of this GM holds the sender lease and sends'));
+  else report.push(step('This client sends', 'ok', 'active GM (this tab holds the sender lease)'));
   if (ctx.paused) report.push(step('Paused', 'warn', 'api.resume() to continue'));
   if (ctx.modules.ddbImporterDynamicSync) report.push(step('DDB Importer dynamic sync', 'fail', 'also on: changes would be sent twice'));
   report.push(step('Item Piles', ctx.modules.itemPiles ? 'ok' : 'info', ctx.modules.itemPiles ? 'active' : 'not active (other sheets still sync)'));
@@ -62,6 +64,16 @@ export async function runDiagnostics(ctx) {
         report.push(step(label, 'fail', `carrier ${data.name} is in campaign ${data.campaignId ?? 'none'}, not ${t.container.id}`));
       } else {
         report.push(step(label, 'ok', `${data.name}: ${data.inventory.length} rows, campaign ${data.campaignId ?? 'none'}`));
+        if (t.kind === 'party') {
+          try {
+            const json = await ctx.client.call(t.characterId, 'partyRead', { campaignId: t.container.id });
+            if (json?.success === false) throw new Error(json.message || 'refused');
+            const p = json?.data ?? {};
+            report.push(step('Party inventory read', 'ok', `${(p.inventory ?? []).length} rows, ${p.currencies?.gp ?? 0} gp`));
+          } catch (err) {
+            report.push(step('Party inventory read', 'warn', `${err.message} — update ddb-proxy (partyRead); until then the party is written without reading`));
+          }
+        }
       }
     } catch (err) {
       report.push(step(label, 'fail', err.message));
@@ -180,13 +192,19 @@ export async function runSelfTest({ client, characterId, party, index, log = () 
   });
 
   let customId = null;
+  let customDefId = null; // its id in customItems: deleting the row alone makes D&D Beyond show it again
+  const CUSTOM_NAME = 'DDB Inventory Sync test';
   if (await attempt('Add custom item', async () => {
-    const json = await call('customItem', { name: 'DDB Inventory Sync test', description: 'Self-test, removed again.', quantity: 1, cost: null, weight: 0 });
-    customId = addedRows(json)[0]?.id ?? null;
+    const json = await call('customItem', { name: CUSTOM_NAME, description: 'Self-test, removed again.', quantity: 1, cost: null, weight: 0 });
+    const answered = addedRows(json)[0];
+    customId = answered?.id ?? null;
+    customDefId = customIdOfRow(answered);
     const after = await readCharacter(client, characterId);
     if (!customId) {
-      customId = after.inventory.find((r) => r.name === 'DDB Inventory Sync test' && !baseline.inventory.some((b) => b.id === r.id))?.id ?? null;
+      customId = after.inventory.find((r) => r.name === CUSTOM_NAME && !baseline.inventory.some((b) => b.id === r.id))?.id ?? null;
     }
+    customDefId ??= customIdOfRow(after.inventory.find((r) => r.id === customId));
+    customDefId ??= (after.customItems ?? []).find((c) => c.name === CUSTOM_NAME && !(baseline.customItems ?? []).some((b) => b.id === c.id))?.id ?? null;
     if (!customId) {
       const inCustom = (after.customItems ?? []).some((r) => r.name === 'DDB Inventory Sync test');
       throw new Error(inCustom ? 'created as a custom item but not as an inventory row — remove "DDB Inventory Sync test" by hand' : 'no row found');
@@ -200,9 +218,13 @@ export async function runSelfTest({ client, characterId, party, index, log = () 
       if (row?.quantity !== 2) throw new Error(`reads ${row?.quantity}`);
     });
     await attempt('Remove custom item', async () => {
-      await call('remove', { id: customId, removeContainerContents: false });
-      if (await rowOf(customId)) throw new Error('still there');
+      if (!customDefId) throw new Error(`no custom item id for row #${customId} — remove "${CUSTOM_NAME}" by hand`);
+      await call('customItemRemove', { id: customDefId, mappingId: customId });
       created.splice(created.indexOf(customId), 1);
+      const after = await readCharacter(client, characterId);
+      const rows = after.inventory.filter((r) => r.name === CUSTOM_NAME && !baseline.inventory.some((b) => b.id === r.id));
+      const defs = (after.customItems ?? []).filter((c) => c.id === customDefId);
+      if (rows.length || defs.length) throw new Error(`still on D&D Beyond: ${[...rows.map((r) => `row #${r.id}`), ...defs.map((c) => `custom item ${c.id}`)].join(', ')}`);
     });
   }
 
@@ -225,7 +247,8 @@ export async function runSelfTest({ client, characterId, party, index, log = () 
 
   for (const id of created) {
     try {
-      await call('remove', { id, removeContainerContents: false });
+      if (id === customId && customDefId) await call('customItemRemove', { id: customDefId, mappingId: id });
+      else await call('remove', { id, removeContainerContents: false });
       report.push(step(`Cleanup row #${id}`, 'ok'));
     } catch (err) {
       report.push(step(`Cleanup row #${id}`, 'fail', `${err.message} — remove it by hand`));

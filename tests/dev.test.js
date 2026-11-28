@@ -53,6 +53,17 @@ before(async () => {
 
 after(() => mock.server.close());
 
+test('init registers the settings menus as application classes (Foundry 14 refuses plain classes)', () => {
+  // A plain class made registerMenu throw in init, so no settings, no dev() and no macros existed.
+  for (const key of ['diagnostics', 'selfTest']) {
+    const menu = F.menus.get(`${MODULE_ID}.${key}`);
+    assert.ok(menu, `menu ${key} registered`);
+    assert.ok(menu.type.prototype instanceof foundry.applications.api.ApplicationV2);
+  }
+  assert.equal(typeof game.modules.get(MODULE_ID).dev, 'function');
+  assert.equal(game.settings.get(MODULE_ID, 'provideTestMacro'), true);
+});
+
 test('the Dev macro exists and reports status', async () => {
   const s = await devMacro({ action: 'status' });
   assert.equal(s.ok, true);

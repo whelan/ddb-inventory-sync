@@ -140,9 +140,14 @@ export function installFoundry() {
     async update(changes) {
       Object.assign(this, changes);
     }
+    // Like Foundry 14: speaker/actor/token/character are named parameters bound
+    // from the caller, and they are removed from `scope` (run_macro's args
+    // { actor: "Name" } only reach the body as the `actor` variable).
     async execute(scope = {}) {
-      const fn = new (Object.getPrototypeOf(async function () {}).constructor)('scope', this.command);
-      return fn(scope);
+      const { speaker = null, actor = null, token = null, character = null, ...rest } = scope;
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      const fn = new AsyncFunction('speaker', 'actor', 'token', 'character', 'scope', this.command);
+      return fn.call(this, speaker, actor, token, character, rest);
     }
     static async create(data) {
       const m = new Macro(data);
@@ -150,13 +155,26 @@ export function installFoundry() {
       return m;
     }
   }
+  class ApplicationV2 {
+    constructor(options = {}) {
+      this.options = options;
+    }
+    async render() {
+      return this;
+    }
+  }
+  const menus = new Map();
   const users = [{ id: 'gm', isGM: true }, { id: 'p1', isGM: false }];
   const game = {
     settings: {
       register: (mod, key, data) => {
         if (!settings.has(`${mod}.${key}`)) settings.set(`${mod}.${key}`, data.default);
       },
-      registerMenu: () => {},
+      // Foundry 13+/14 refuses a menu type that is not an application class.
+      registerMenu: (mod, key, data) => {
+        if (!(data.type?.prototype instanceof ApplicationV2)) throw new Error('You must provide a menu type that is a FormApplication or ApplicationV2 instance or subclass');
+        menus.set(`${mod}.${key}`, data);
+      },
       get: (mod, key) => {
         if (!settings.has(`${mod}.${key}`)) throw new Error(`unregistered ${mod}.${key}`);
         return settings.get(`${mod}.${key}`);
@@ -164,7 +182,18 @@ export function installFoundry() {
       set: async (mod, key, value) => settings.set(`${mod}.${key}`, value)
     },
     users: Object.assign(users, { activeGM: { isSelf: true } }),
-    user: { isGM: true },
+    user: {
+      id: 'gm',
+      isGM: true,
+      flags: {},
+      getFlag(mod, key) {
+        return this.flags?.[mod]?.[key];
+      },
+      async setFlag(mod, key, value) {
+        (this.flags[mod] ??= {})[key] = structuredClone(value);
+        return this;
+      }
+    },
     modules: new Map([['ddb-inventory-sync', { active: true }], ['item-piles', { active: true }], ['ddb-sync', { active: true }]]),
     actors,
     macros
@@ -181,9 +210,10 @@ export function installFoundry() {
     foundry: {
       utils: {
         hasProperty: (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj) !== undefined,
-        escapeHTML: (s) => s
+        escapeHTML: (s) => s,
+        randomID: () => Math.random().toString(36).slice(2, 18)
       },
-      applications: { api: { DialogV2: { prompt: async () => null } } }
+      applications: { api: { ApplicationV2, DialogV2: { prompt: async () => null } } }
     }
   });
 
@@ -193,7 +223,7 @@ export function installFoundry() {
     return a;
   };
   const set = (mod, key, value) => settings.set(`${mod}.${key}`, value);
-  return { Hooks, game, settings, set, addActor, Actor, chat, notes, installItemPiles: () => (game.itempiles = { API: fakeItemPiles() }) };
+  return { Hooks, game, settings, menus, set, addActor, Actor, chat, notes, installItemPiles: () => (game.itempiles = { API: fakeItemPiles() }) };
 }
 
 /**
