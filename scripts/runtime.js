@@ -61,7 +61,22 @@ const isActiveGM = () => !!game.users.activeGM?.isSelf;
 // The same GM user can be connected from several tabs or devices, each the "active GM":
 // a lease on the GM user's flags picks the one that sends. The session survives a hot reload.
 const moduleEntryRef = () => game.modules.get(MODULE_ID) ?? {};
-const senderSession = (moduleEntryRef().senderSession ??= foundry.utils?.randomID?.() ?? Math.random().toString(36).slice(2, 18));
+// sessionStorage: the same tab keeps its session through a page reload (an unload cannot
+// release the lease in time, so a new id would wait out the old lease), another tab gets its own.
+const newSessionId = () => foundry.utils?.randomID?.() ?? Math.random().toString(36).slice(2, 18);
+const senderSession = (moduleEntryRef().senderSession ??= (() => {
+  const key = `${MODULE_ID}.senderSession`;
+  try {
+    let id = globalThis.sessionStorage?.getItem(key);
+    if (!id) {
+      id = newSessionId();
+      globalThis.sessionStorage?.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return newSessionId();
+  }
+})());
 const canLease = () => typeof game.user?.setFlag === 'function' && typeof game.user?.getFlag === 'function';
 const lease = new SenderLease({
   session: senderSession,
