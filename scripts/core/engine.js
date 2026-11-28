@@ -415,7 +415,8 @@ export class SyncEngine {
     }
     if (row && Number.isInteger(row.id)) {
       await this.ids.set(op.itemId, row.id);
-      if (!op.definition) await this.ids.setCustom?.(op.itemId, customIdOfRow(row));
+      // A party custom item's definition lives on the carrier character it was created through.
+      if (!op.definition) await this.ids.setCustom?.(op.itemId, customIdOfRow(row), op.characterId);
       if (factor !== 1) await this.ids.setStack?.(op.itemId, { factor });
       this.log('info', `Added ${op.quantity}× ${op.name}${op.definition ? '' : ' (custom)'}${factor !== 1 ? ` (${units} on D&D Beyond)` : ''} → #${row.id}`, op);
       await this._fixAddedQuantity(op, row, units);
@@ -508,11 +509,22 @@ export class SyncEngine {
     try {
       if (customId) {
         const container = this._container(op);
-        await this._call(op, 'customItemRemove', {
+        const payload = {
           id: customId,
           mappingId: row.id,
           ...(container.containerEntityTypeId === ENTITY_TYPES.CAMPAIGN ? { partyId: container.containerEntityId } : {})
-        });
+        };
+        // Through the carrier it was created with (the party's carrier may have changed since).
+        const carrier = op.scope === 'party' ? this.ids.customCarrierOf?.(op.itemId) : null;
+        if (carrier && carrier !== op.characterId) {
+          try {
+            await this._call({ ...op, characterId: carrier }, 'customItemRemove', payload);
+          } catch (err) {
+            if (err.ddbStatus === 404) throw err;
+            this.log('warn', `${op.name}: removing through its first carrier #${carrier} failed (${err.message}); trying #${op.characterId}`, op);
+            await this._call(op, 'customItemRemove', payload);
+          }
+        } else await this._call(op, 'customItemRemove', payload);
       } else await this._call(op, 'remove', { id: row.id, removeContainerContents: false });
     } catch (err) {
       if (err.ddbStatus !== 404) throw err;

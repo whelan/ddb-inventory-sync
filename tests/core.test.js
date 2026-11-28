@@ -478,6 +478,7 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
   client.read = (id) => client.call(id, 'read');
   const missing = new Set();
   const customs = new Map();
+  const carriers = new Map();
   const stacks = new Map();
   const ids = {
     get: (k) => (store.has(k) ? { ddbId: store.get(k) } : null),
@@ -498,7 +499,11 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
     customOf: (k) => customs.get(k) ?? null,
     stackOf: (k) => stacks.get(k) ?? null,
     setStack: async (k, v) => (v ? stacks.set(k, v) : stacks.delete(k)),
-    setCustom: async (k, v) => customs.set(k, v),
+    setCustom: async (k, v, carrier) => {
+      customs.set(k, v);
+      if (carrier) carriers.set(k, carrier);
+    },
+    customCarrierOf: (k) => carriers.get(k) ?? null,
     knownMissing: (k) => missing.has(k),
     isClaimed: (id, op) =>
       [...store.entries()].some(([k, v]) => v === id && k !== op.itemId) || [...stacks.entries()].some(([k, v]) => k !== op.itemId && v.rows?.includes(id))
@@ -743,6 +748,18 @@ test('engine add to the party without a row id: the row is found by reading the 
   await engine.run({ kind: 'remove', itemId: 'i1', name: 'Rope', characterId: 111, scope: 'party', container: PARTY.container, quantity: 2 });
   assert.deepEqual(calls.filter((c) => c.op === 'remove').map((c) => c.payload.id), [row]);
   assert.equal(ddb.party.rows.length, 0);
+});
+
+test('engine: a party custom item is deleted through the carrier it was created with, also after the carrier changed', async () => {
+  const { engine, calls, ddb } = fakeDeps();
+  await engine.run(planCreate({ _id: 'b1', name: 'Bonegrinder Bell', type: 'loot', system: { quantity: 1 } }, PARTY, { definition: null }).op);
+  const row = ddb.party.rows[0];
+  row.customItemId = 3900; // what a party read shows for it
+  const newCarrier = { ...PARTY, characterId: 222 };
+  await engine.run({ kind: 'remove', itemId: 'b1', name: 'Bonegrinder Bell', characterId: newCarrier.characterId, scope: 'party', container: newCarrier.container, quantity: 1 });
+  const del = calls.find((c) => c.op === 'customItemRemove');
+  assert.equal(del.characterId, 111, 'the custom item lives on the old carrier');
+  assert.equal(del.payload.partyId, 999);
 });
 
 test('engine: an older proxy without partyRead -> the party is written without reading, with one warning', async () => {

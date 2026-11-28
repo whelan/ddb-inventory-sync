@@ -108,6 +108,7 @@ const client = new ProxyClient({
 // --- Row ids: Foundry item uuid -> D&D Beyond inventory row ---------------------
 const memory = new Map(); // uuid -> { ddbId } | null (null: known to have no row yet)
 const customMemory = new Map(); // uuid -> customItems id | null (null: a copy's flag is not its own)
+const carrierMemory = new Map(); // uuid -> carrier character id a party custom item was created through
 // uuid -> how D&D Beyond counts the item: { rows, definition } (one row per copy) or { factor } (bundles) | null
 const stackMemory = new Map();
 const stackFlag = (item) => {
@@ -136,10 +137,11 @@ const ids = {
   async unlink(uuid) {
     memory.delete(uuid);
     customMemory.set(uuid, null);
+    carrierMemory.set(uuid, null);
     stackMemory.set(uuid, null);
     const item = fromUuidSync(uuid);
-    if (item && (storedId(item) || item.getFlag?.(MODULE_ID, 'ddbCustomId') || stackFlag(item))) {
-      await item.update({ [`flags.${MODULE_ID}.ddbId`]: 0, [`flags.${MODULE_ID}.ddbCustomId`]: 0, [`flags.${MODULE_ID}.stack`]: null }, { [SKIP_OPTION]: { skip: true } });
+    if (item && (storedId(item) || item.getFlag?.(MODULE_ID, 'ddbCustomId') || item.getFlag?.(MODULE_ID, 'ddbCustomCarrier') || stackFlag(item))) {
+      await item.update({ [`flags.${MODULE_ID}.ddbId`]: 0, [`flags.${MODULE_ID}.ddbCustomId`]: 0, [`flags.${MODULE_ID}.ddbCustomCarrier`]: 0, [`flags.${MODULE_ID}.stack`]: null }, { [SKIP_OPTION]: { skip: true } });
     }
   },
   /** A custom item's id in D&D Beyond's customItems (needed to delete it). */
@@ -147,10 +149,15 @@ const ids = {
     if (customMemory.has(uuid)) return customMemory.get(uuid);
     return fromUuidSync(uuid)?.getFlag?.(MODULE_ID, 'ddbCustomId') || null;
   },
-  async setCustom(uuid, customId) {
+  async setCustom(uuid, customId, carrier = null) {
     customMemory.set(uuid, customId || null);
+    carrierMemory.set(uuid, carrier || null);
     const item = fromUuidSync(uuid);
-    if (item) await item.update({ [`flags.${MODULE_ID}.ddbCustomId`]: customId || 0 }, { [SKIP_OPTION]: { skip: true } });
+    if (item) await item.update({ [`flags.${MODULE_ID}.ddbCustomId`]: customId || 0, [`flags.${MODULE_ID}.ddbCustomCarrier`]: carrier || 0 }, { [SKIP_OPTION]: { skip: true } });
+  },
+  customCarrierOf(uuid) {
+    if (carrierMemory.has(uuid)) return carrierMemory.get(uuid);
+    return fromUuidSync(uuid)?.getFlag?.(MODULE_ID, 'ddbCustomCarrier') || null;
   },
   /** How D&D Beyond counts this item: { rows: [row ids], definition } or { factor }; null for a plain stack. */
   stackOf(uuid) {
@@ -277,6 +284,7 @@ function seedMemory(op) {
   if (!s || !op.itemId) return;
   if (!memory.has(op.itemId)) memory.set(op.itemId, s.ddbId ? { ddbId: s.ddbId } : null);
   if (!customMemory.has(op.itemId)) customMemory.set(op.itemId, s.customId ?? null);
+  if (!carrierMemory.has(op.itemId)) carrierMemory.set(op.itemId, s.carrier ?? null);
   if (!stackMemory.has(op.itemId)) stackMemory.set(op.itemId, s.stack ?? null);
 }
 
@@ -363,6 +371,7 @@ function registerHooks() {
     // A copy made by a transfer carries the source's row id (and custom item id); it gets its own.
     memory.set(item.uuid, null);
     customMemory.set(item.uuid, null);
+    carrierMemory.set(item.uuid, null);
     stackMemory.set(item.uuid, null);
     pendingCreates.add(item.uuid);
     batch(
@@ -426,8 +435,9 @@ function registerHooks() {
     }
     if (!customMemory.has(item.uuid)) customMemory.set(item.uuid, item.getFlag?.(MODULE_ID, 'ddbCustomId') || null);
     if (!stackMemory.has(item.uuid)) stackMemory.set(item.uuid, stackFlag(item));
+    if (!carrierMemory.has(item.uuid)) carrierMemory.set(item.uuid, item.getFlag?.(MODULE_ID, 'ddbCustomCarrier') || null);
     // What the removal needs, kept with the op so it survives a reload.
-    op.snapshot = { ddbId: memory.get(item.uuid)?.ddbId ?? null, customId: customMemory.get(item.uuid) ?? null, stack: stackMemory.get(item.uuid) ?? null };
+    op.snapshot = { ddbId: memory.get(item.uuid)?.ddbId ?? null, customId: customMemory.get(item.uuid) ?? null, carrier: carrierMemory.get(item.uuid) ?? null, stack: stackMemory.get(item.uuid) ?? null };
     const data = item.toObject(false);
     batch('delete', item.parent, data, () => queue.push({ ...op, itemId: item.uuid }));
   });
