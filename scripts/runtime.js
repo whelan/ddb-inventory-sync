@@ -200,7 +200,7 @@ async function planAddFor(uuid) {
     const index = await definitionIndex(target.characterId).catch(() => null);
     if (index) definition = matchDefinition(itemData, index, MODULE_ID);
   }
-  const { op, reason, unmatched } = planCreate(itemData, target, { definition, unmatched: setting('unmatched') });
+  const { op, reason, unmatched } = planCreate(itemData, target, { definition, unmatched: setting('unmatched'), syncEquipped: setting('syncEquipped') });
   if (!op) {
     log(unmatched ? 'warn' : 'debug', `${item.name}: ${reason}`);
     if (unmatched && setting('notifyFailures')) ui.notifications.warn(`D&D Beyond sync: ${reason} — not sent`);

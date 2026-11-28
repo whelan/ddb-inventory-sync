@@ -510,3 +510,15 @@ test('a DDB Importer re-import (ids are this character\'s own rows) is still not
   await settle();
   assert.equal(ddb(111).inventory.length, 10, 'an import\'s deletes never empty the D&D Beyond inventory');
 });
+
+test('an item that arrives equipped and attuned (or is equipped before its add goes out) is equipped on D&D Beyond', async () => {
+  const pc = game.actors.get('pc1');
+  await pc.createItem({ name: 'Longsword', type: 'weapon', system: { quantity: 1, equipped: true, attuned: true } });
+  const rope = await pc.createItem({ name: 'Rope, Hempen (50 feet)', type: 'loot', system: { quantity: 1 } });
+  await rope.update({ system: { equipped: true } }); // before its add went out
+  await settle();
+  const row = (n) => ddb().inventory.find((r) => r.name === n);
+  assert.equal(row('Longsword').equipped, true);
+  assert.equal(row('Longsword').isAttuned, true);
+  assert.equal(row('Rope, Hempen (50 feet)').equipped, true);
+});

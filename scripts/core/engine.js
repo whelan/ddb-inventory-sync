@@ -309,7 +309,8 @@ export class SyncEngine {
     if (rows.stacked) {
       await this.ids.set(op.itemId, rows.stacked.id);
       this.log('info', `Added ${op.quantity}× ${op.name} → #${rows.stacked.id}`, op);
-      return this._verifyRow(op, rows.stacked.id, { quantity: op.quantity });
+      await this._verifyRow(op, rows.stacked.id, { quantity: op.quantity });
+      return this._flagsAfterAdd(op, rows.stacked.id);
     }
     if (!rows.length) return this._addWithoutRow(op);
     await this._storeRows(op, { definition }, rows);
@@ -318,6 +319,7 @@ export class SyncEngine {
       throw new SyncError(`${op.name}: asked for ${op.quantity} rows, found ${rows.length} on D&D Beyond`);
     }
     await this._verifyRows(op, rows);
+    await this._flagsAfterAdd(op, rows[0]);
   }
 
   _addWithoutRow(op) {
@@ -404,7 +406,20 @@ export class SyncEngine {
       this.log('info', `Added ${op.quantity}× ${op.name}${op.definition ? '' : ' (custom)'}${factor !== 1 ? ` (${units} on D&D Beyond)` : ''} → #${row.id}`, op);
       await this._fixAddedQuantity(op, row, units);
       await this._verifyRow(op, row.id, { quantity: units });
+      await this._flagsAfterAdd(op, row.id);
     } else await this._addWithoutRow(op);
+  }
+
+  /** An item that arrived equipped or attuned: set it on its (first) new row. */
+  async _flagsAfterAdd(op, rowId) {
+    if (op.equipped) {
+      await this._call(op, 'equipped', { id: rowId, value: true });
+      await this._verifyRow(op, rowId, { equipped: true });
+    }
+    if (op.attuned) {
+      await this._call(op, 'attuned', { id: rowId, value: true });
+      await this._verifyRow(op, rowId, { isAttuned: true });
+    }
   }
 
   async _quantity(op) {

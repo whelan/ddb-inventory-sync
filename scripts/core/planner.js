@@ -147,7 +147,7 @@ function weightOf(itemData) {
  * @param {{definition: object|null, unmatched: 'custom'|'skip'}} match
  * @returns {{op: object|null, reason?: string}}
  */
-export function planCreate(itemData, target, { definition, unmatched = 'custom' }) {
+export function planCreate(itemData, target, { definition, unmatched = 'custom', syncEquipped = true }) {
   if (!target) return { op: null, reason: 'actor is not synced' };
   if (!isPhysical(itemData)) return { op: null, reason: `type "${itemData?.type}" is not inventory` };
   const quantity = quantityOf(itemData);
@@ -159,7 +159,10 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom' 
     characterId: target.characterId,
     scope: target.kind,
     container: target.container,
-    quantity
+    quantity,
+    // Arrives equipped or attuned (armor dragged on, bought and put on before the add went out).
+    ...(syncEquipped && target.kind === 'character' && itemData.system?.equipped ? { equipped: true } : {}),
+    ...(syncEquipped && target.kind === 'character' && itemData.system?.attuned ? { attuned: true } : {})
   };
   if (isUnidentified(itemData)) {
     // Never the real definition (a DDB Importer flag would put the true item on the player's sheet),
