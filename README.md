@@ -37,7 +37,8 @@ Updates arrive through the same URL. A release is published by the Release workf
 
 ## Setup
 
-1. Update and restart your ddb-proxy with the `/proxy/inventory` route.
+1. Update and restart your ddb-proxy with the `/proxy/inventory` route (with `partyRead`, so the
+   party inventory can be read; an older proxy still works, but the party is then written blind).
 2. Install the module, enable it. With ddb-sync installed, its proxy URL, cobalt cookie,
    campaign ID and character mapping are used when this module's own settings are empty.
 3. Settings → **Party actor ID**: the actor that is the party stash (optional).
@@ -51,6 +52,9 @@ Updates arrive through the same URL. A release is published by the Release workf
    await game.modules.get('ddb-inventory-sync').api.link(game.actors.getName('Ireena'));
    ```
 7. Keep **Dry run** on for a session, read `api.log`, then turn it off.
+8. Optional: **Electrum pieces (ep)** off if your table does not use electrum (ep goes to
+   D&D Beyond as silver), and **Party purse from D&D Beyond** (at world load / always) so gold a
+   player moved into the party on D&D Beyond shows on the Foundry party actor too.
 
 How to test all of it, first against a mock with no risk: **[TESTING.md](TESTING.md)**. The world
 macro **DDB Inventory Sync: Test** plays merchant, loot, give, party and coin scenarios through
@@ -69,16 +73,24 @@ player's character, store that player's cookie in the GM browser (never in world
 2. DDB Importer's `definitionId` flag on imported items.
 3. The item's name against every item definition the account sees in the campaign
    (official and shared homebrew; homebrew wins a tie). Vault items pushed to D&D Beyond
-   homebrew therefore arrive as real items.
+   homebrew therefore arrive as real items. D&D Beyond's own forms are tried too: "Leather
+   Armor +1" → "Leather, +1", "Light Crossbow" → "Crossbow, Light", "Arrow +1" → "Arrows, +1",
+   "Potion of Greater Healing" → "Potion of Healing (Greater)", plus a small alias table.
+   `api.findDefinitions(characterId, ['name'])` shows what the catalog has.
 4. Otherwise a **custom item** (name, description, cost, weight) — or skip, by setting.
+
+An **unidentified** item goes as a custom item under its unidentified name (no price, never its
+real definition), and becomes the real item when it is identified. A non-stackable stack
+(3 Daggers) is one D&D Beyond row per copy; bundles (Ball Bearings, Caltrops) are counted the way
+D&D Beyond counts them.
 
 ## Delta or absolute
 
 Players also use the D&D Beyond sheet. In **delta** mode (default) a character is read from
 D&D Beyond before each change and the Foundry difference is applied to it, so a potion a player
 drank on D&D Beyond or gold spent there is not undone by the next Foundry trade. **Absolute**
-mode overwrites D&D Beyond with the Foundry value. The party inventory cannot be read through a
-character, so party coins are always absolute.
+mode overwrites D&D Beyond with the Foundry value. The party inventory is read too (the proxy's
+`partyRead`), so the same holds for party items and coins.
 
 ## Safety rails
 
@@ -91,6 +103,8 @@ character, so party coins are always absolute.
 - `api.pause()` / `api.resume()`, and `{ 'ddb-inventory-sync': { skip: true } }` in an
   operation's options keeps a change local.
 - A warning appears if DDB Importer's dynamic sync is on too.
+- **One tab sends**: with the same GM in several tabs or devices, a lease picks one sender.
+- The sync queue (waiting and failed operations) survives a page reload in the sending browser.
 
 Every situation and the test that covers it: [docs/EDGE-CASES.md](docs/EDGE-CASES.md).
 
