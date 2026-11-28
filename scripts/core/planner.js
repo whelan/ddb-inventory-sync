@@ -118,11 +118,17 @@ export function priceInGp(price) {
  * item in units (Ball Bearings: 1000 per bag, Bolts: 20 per bundle), while a
  * Foundry item may count bags (dnd5e "Ball Bearings", 1 gp) or single pieces
  * (dnd5e "Crossbow Bolt", 0.05 gp). The price tells which: a Foundry price near
- * D&D Beyond's cost per bundle means Foundry counts bundles.
+ * D&D Beyond's cost per bundle means Foundry counts bundles. Ammunition and stacks of a
+ * bundle or more always count pieces. What stays ambiguous: a single piece of a bundle
+ * item priced at the bundle's price (one 2024 iron spike bought for 1 gp) counts as a bag.
  */
 export function unitFactor(itemData, definition) {
   const bundle = definition?.bundleSize;
   if (!Number.isInteger(bundle) || bundle <= 1) return 1;
+  // Ammunition counts pieces (2024 Arrows ×20 at 1 gp are 20 arrows), and so does a stack that
+  // already holds a bundle or more (2024 Spikes, Iron ×10).
+  if (itemData?.system?.type?.value === 'ammo') return 1;
+  if (quantityOf(itemData) >= bundle) return 1;
   const price = priceInGp(itemData?.system?.price);
   const cost = Number(definition?.cost);
   if (price === null || !Number.isFinite(cost) || cost <= 0) return 1;

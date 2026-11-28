@@ -60,6 +60,41 @@ test('matchDefinition: D&D Beyond\'s "Noun, Adjective" order and plural names (s
   assert.equal(matchDefinition({ name: 'Potion of Superior Healing' }, potions, MODULE_ID)?.id, 5134);
 });
 
+test('matchDefinition: armor, +N, ammunition and other D&D Beyond forms (seen in a run over the dnd5e compendiums)', () => {
+  const names = ['Padded', 'Leather', 'Studded Leather', 'Plate', 'Leather, +1', 'Plate, +2', 'Studded Leather, +3', 'Adamantine Plate', 'Mithral Half Plate',
+    'Arrows, +1', 'Sling Bullets, +2', 'Crossbow Bolts, +1', 'Crossbow, Hand, +2', 'Horn of Valhalla (Brass)', 'Holy Water', 'Rope, Hempen (50 feet)', 'Playing Cards', 'Ink', 'Armor of Resistance'];
+  const index = buildIndex(names.map((name, i) => ({ id: 100 + i, entityTypeId: 1, name })));
+  const got = (name) => { const m = matchDefinition({ name }, index, MODULE_ID); return m ? names[m.id - 100] : null; };
+  assert.equal(got('Padded Armor'), 'Padded');
+  assert.equal(got('Studded Leather Armor'), 'Studded Leather');
+  assert.equal(got('Leather Armor +1'), 'Leather, +1');
+  assert.equal(got('Plate Armor +2'), 'Plate, +2');
+  assert.equal(got('Studded Leather Armor +3'), 'Studded Leather, +3');
+  assert.equal(got('Adamantine Plate Armor'), 'Adamantine Plate');
+  assert.equal(got('Mithral Half Plate Armor'), 'Mithral Half Plate');
+  assert.equal(got('Arrow +1'), 'Arrows, +1');
+  assert.equal(got('Sling Bullet +2'), 'Sling Bullets, +2');
+  assert.equal(got('Crossbow Bolt +1'), 'Crossbow Bolts, +1');
+  assert.equal(got('Hand Crossbow +2'), 'Crossbow, Hand, +2');
+  assert.equal(got('Brass Horn of Valhalla'), 'Horn of Valhalla (Brass)');
+  assert.equal(got('Flask of Holy Water'), 'Holy Water');
+  assert.equal(got('Hempen Rope (50 ft.)'), 'Rope, Hempen (50 feet)');
+  assert.equal(got('Playing Cards Set'), 'Playing Cards');
+  assert.equal(got('Ink Bottle'), 'Ink');
+  assert.equal(got('Leather'), 'Leather', 'as written still wins');
+  assert.equal(got('Chess Set'), null);
+  assert.equal(got('Bag of Sand'), null);
+});
+
+test('unitFactor: ammunition and full stacks count pieces (2024 Arrows ×20 at 1 gp are 20 arrows, not 400)', () => {
+  const ARROWS = { bundleSize: 20, cost: 1 };
+  assert.equal(unitFactor({ type: 'consumable', system: { type: { value: 'ammo' }, quantity: 20, price: { value: 1, denomination: 'gp' } } }, ARROWS), 1);
+  assert.equal(unitFactor({ type: 'consumable', system: { type: { value: 'ammo' }, quantity: 1, price: { value: 1, denomination: 'gp' } } }, ARROWS), 1);
+  assert.equal(unitFactor({ type: 'loot', system: { quantity: 10, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 10, cost: 1 }), 1, '2024 Spikes, Iron ×10');
+  assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 1000, cost: 1 }), 1000, '2024 Ball Bearings: one pouch');
+  assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 20, cost: 1 }), 20, '2024 Caltrops: one bag');
+});
+
 test('matchDefinition by flag also gets how D&D Beyond stacks it from the catalog (seen live: Stake ×3 → 9)', () => {
   const index = buildIndex([{ id: 206, entityTypeId: 2103445194, name: 'Stake', stackable: true, bundleSize: 3, cost: 0 }, { id: 4607, entityTypeId: 112130694, name: 'Cloak of Protection', stackable: false, bundleSize: 1 }]);
   const stake = matchDefinition({ name: 'Stake (Wooden)', flags: { ddbimporter: { definitionId: 206, definitionEntityTypeId: 2103445194 } } }, index, MODULE_ID);

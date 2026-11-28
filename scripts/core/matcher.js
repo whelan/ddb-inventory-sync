@@ -19,28 +19,58 @@ export function normalizeName(name) {
 
 /**
  * Name variants tried in order: as written, without a trailing "(...)", "+1 X" ⇄ "X, +1",
- * then D&D Beyond's catalog forms: "Light Crossbow" → "Crossbow, Light" (last word first)
- * the plural ("Crossbow Bolt" → "Crossbow Bolts") and "X of Y Z" → "X of Z (Y)"
- * ("Potion of Greater Healing" → "Potion of Healing (Greater)").
+ * then D&D Beyond's catalog forms, combined: "+N" taken off and put back after,
+ * " Armor" dropped ("Leather Armor +1" → "Leather, +1"), "Flask of" / " Bottle" / " Set"
+ * dropped ("Flask of Holy Water" → "Holy Water"), the last word first ("Light Crossbow" →
+ * "Crossbow, Light"), the first word last ("Brass Horn of Valhalla" → "Horn of Valhalla (Brass)"),
+ * "X of Y Z" → "X of Z (Y)" ("Potion of Greater Healing") and the plural ("Arrow +1" → "Arrows, +1").
  */
 export function nameVariants(name) {
+  const out = new Set();
+  const add = (v) => {
+    const t = String(v ?? '').replace(/\s+/g, ' ').trim();
+    if (t) out.add(t);
+  };
   const base = normalizeName(name);
-  const out = new Set([base]);
   const noParen = normalizeName(String(name ?? '').replace(/\s*\([^)]*\)\s*$/, ''));
-  if (noParen) out.add(noParen);
-  const lead = base.match(/^\+(\d) (.+)$/);
-  if (lead) out.add(`${lead[2]} +${lead[1]}`);
-  const trail = base.match(/^(.+) \+(\d)$/);
-  if (trail) out.add(`+${trail[2]} ${trail[1]}`);
-  const plain = [...out];
-  for (const v of plain) {
-    const words = v.split(' ');
-    if (words.length >= 2) out.add([words.at(-1), ...words.slice(0, -1)].join(' '));
+  add(base);
+  add(noParen);
+  const roots = [...out];
+  for (const r of roots) {
+    const lead = r.match(/^\+(\d) (.+)$/);
+    if (lead) add(`${lead[2]} +${lead[1]}`);
+    const trail = r.match(/^(.+) \+(\d)$/);
+    if (trail) add(`+${trail[2]} ${trail[1]}`);
   }
-  for (const v of plain) if (!v.endsWith('s')) out.add(`${v}s`);
-  for (const v of plain) {
-    const m = v.match(/^(.+ of) (\S+) (.+)$/);
-    if (m) out.add(`${m[1]} ${m[3]} ${m[2]}`);
+  const words = (c) => c.split(' ');
+  const steps = [
+    (c) => c.replace(/ armor$/, ''),
+    (c) => c.replace(/^(flask|vial|bottle|pint|pouch|bag|box) of /, ''),
+    (c) => c.replace(/ (bottle|flask|vial|set)$/, ''),
+    (c) => (words(c).length >= 2 ? [words(c).at(-1), ...words(c).slice(0, -1)].join(' ') : c),
+    (c) => (words(c).length >= 3 ? [...words(c).slice(1), words(c)[0]].join(' ') : c),
+    (c) => {
+      const m = c.match(/^(.+ of) (\S+) (.+)$/);
+      return m ? `${m[1]} ${m[3]} ${m[2]}` : c;
+    },
+    (c) => (c.endsWith('s') ? c : `${c}s`)
+  ];
+  for (const r of roots) {
+    let core = r;
+    let plus = '';
+    const trail = r.match(/^(.+) \+(\d)$/);
+    const lead = r.match(/^\+(\d) (.+)$/);
+    if (trail) [core, plus] = [trail[1], `+${trail[2]}`];
+    else if (lead) [core, plus] = [lead[2], `+${lead[1]}`];
+    const cores = [core];
+    for (const step of steps) for (const c of [...cores]) {
+      const x = step(c);
+      if (x && !cores.includes(x)) cores.push(x);
+    }
+    for (const c of cores) {
+      add(plus ? `${c} ${plus}` : c);
+      if (plus) add(`${plus} ${c}`);
+    }
   }
   return [...out].filter(Boolean);
 }
@@ -57,6 +87,8 @@ export function buildIndex(definitions) {
   const index = new Map();
   // `${entityTypeId}:${id}` -> entry, for items matched by a flag (ids repeat across types).
   index.byKey = new Map();
+  // D&D Beyond names without their trailing "(...)" ("Rope, Hempen (50 feet)"), tried last.
+  index.loose = new Map();
   for (const def of definitions ?? []) {
     const d = def?.definition ?? def; // tolerate wrapped rows
     if (!d || !Number.isInteger(d.id) || !Number.isInteger(d.entityTypeId) || !d.name) continue;
@@ -72,6 +104,11 @@ export function buildIndex(definitions) {
       cost: Number.isFinite(Number(d.cost)) && d.cost !== null ? Number(d.cost) : null
     };
     index.byKey.set(`${entry.entityTypeId}:${entry.id}`, entry);
+    const looseKey = normalizeName(String(d.name).replace(/\s*\([^)]*\)\s*$/, ''));
+    if (looseKey && looseKey !== normalizeName(d.name)) {
+      const was = index.loose.get(looseKey);
+      if (!was || rank(entry) > rank(was)) index.loose.set(looseKey, entry);
+    }
     const existing = index.get(key);
     if (!existing || rank(entry) > rank(existing)) index.set(key, entry);
   }
@@ -98,9 +135,12 @@ export function matchDefinition(item, index, moduleId) {
     return fromFlag(imp.definitionId, imp.definitionEntityTypeId, 'ddbimporter');
   }
   if (!index) return null;
-  for (const variant of nameVariants(item?.name)) {
-    const hit = index.get(variant);
-    if (hit) return { id: hit.id, entityTypeId: hit.entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, cost: hit.cost ?? null, source: 'name' };
+  const variants = nameVariants(item?.name);
+  for (const map of [index, index.loose ?? new Map()]) {
+    for (const variant of variants) {
+      const hit = map.get(variant);
+      if (hit) return { id: hit.id, entityTypeId: hit.entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, cost: hit.cost ?? null, source: 'name' };
+    }
   }
   return null;
 }
