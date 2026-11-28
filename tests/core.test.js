@@ -108,6 +108,28 @@ test('matchDefinition: armor, +N, ammunition and other D&D Beyond forms (seen in
   assert.equal(got('Bag of Sand'), null);
 });
 
+test('matchDefinition: the last stragglers (armor of X, lengths, aliases for gear D&D Beyond names its own way)', () => {
+  const names = ['Armor of Resistance', 'Armor of Gleaming, Half Plate', 'String', 'Jug or Pitcher', 'Flask or Tankard', 'Map or Scroll Case', 'Elemental Gem (Blue Sapphire)', 'Elemental Gem (Yellow Diamond)', 'Elemental Gem (Red Corundum)', 'Elemental Gem (Emerald)', 'Little Bag of Sand', 'Dragonchess Set', 'Book'];
+  const index = buildIndex(names.map((name, i) => ({ id: 300 + i, entityTypeId: 2, name })));
+  const got = (name) => { const m = matchDefinition({ name }, index, MODULE_ID); return m ? names[m.id - 300] : null; };
+  assert.equal(got('Padded Armor of Resistance'), 'Armor of Resistance');
+  assert.equal(got('Half Plate Armor of Gleaming'), 'Armor of Gleaming, Half Plate');
+  assert.equal(got('String, 10 ft.'), 'String');
+  assert.equal(got('Pitcher'), 'Jug or Pitcher');
+  assert.equal(got('Tankard'), 'Flask or Tankard');
+  assert.equal(got('Scroll Case'), 'Map or Scroll Case');
+  assert.equal(got('Map Case'), 'Map or Scroll Case');
+  assert.equal(got('Elemental Gem of Air'), 'Elemental Gem (Blue Sapphire)');
+  assert.equal(got('Elemental Gem of Earth'), 'Elemental Gem (Yellow Diamond)');
+  assert.equal(got('Elemental Gem of Fire'), 'Elemental Gem (Red Corundum)');
+  assert.equal(got('Elemental Gem of Water'), 'Elemental Gem (Emerald)');
+  assert.equal(got('Bag of Sand'), 'Little Bag of Sand');
+  assert.equal(got('Chess Set'), 'Dragonchess Set');
+  assert.equal(got('Book of Lore'), 'Book');
+  assert.equal(got('Prayer Book'), 'Book');
+  assert.equal(got('Book'), 'Book');
+});
+
 test('unitFactor: ammunition and full stacks count pieces (2024 Arrows ×20 at 1 gp are 20 arrows, not 400)', () => {
   const ARROWS = { bundleSize: 20, cost: 1 };
   assert.equal(unitFactor({ type: 'consumable', system: { type: { value: 'ammo' }, quantity: 20, price: { value: 1, denomination: 'gp' } } }, ARROWS), 1);

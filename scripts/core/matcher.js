@@ -44,6 +44,12 @@ export function nameVariants(name) {
   }
   const words = (c) => c.split(' ');
   const steps = [
+    (c) => c.replace(/ \d+ (ft|feet|foot)$/, ''), // "String, 10 ft." → "String"
+    (c) => {
+      const m = c.match(/^(.+) armor of (.+)$/); // "Half Plate Armor of Gleaming" → "Armor of Gleaming, Half Plate"
+      return m ? `armor of ${m[2]} ${m[1]}` : c;
+    },
+    (c) => c.replace(/^.+ (armor of .+)$/, '$1'), // "Padded Armor of Resistance" → the generic "Armor of Resistance"
     (c) => c.replace(/ armor$/, ''),
     (c) => c.replace(/^(flask|vial|bottle|pint|pouch|bag|box) of /, ''),
     (c) => c.replace(/ (bottle|flask|vial|set)$/, ''),
@@ -74,6 +80,26 @@ export function nameVariants(name) {
   }
   return [...out].filter(Boolean);
 }
+
+/**
+ * Gear D&D Beyond names its own way, tried only after every variant missed
+ * (normalized Foundry name → normalized D&D Beyond name).
+ */
+export const NAME_ALIASES = new Map([
+  ['pitcher', 'jug or pitcher'],
+  ['tankard', 'flask or tankard'],
+  ['scroll case', 'map or scroll case'],
+  ['map case', 'map or scroll case'],
+  ['elemental gem of air', 'elemental gem blue sapphire'],
+  ['elemental gem of earth', 'elemental gem yellow diamond'],
+  ['elemental gem of fire', 'elemental gem red corundum'],
+  ['elemental gem of water', 'elemental gem emerald'],
+  ['bag of sand', 'little bag of sand'],
+  ['chess set', 'dragonchess set'],
+  ['book of lore', 'book'],
+  ['book of shadows', 'book'],
+  ['prayer book', 'book']
+]);
 
 /**
  * Build a name → definition index. When several definitions share a name the
@@ -136,11 +162,10 @@ export function matchDefinition(item, index, moduleId) {
   }
   if (!index) return null;
   const variants = nameVariants(item?.name);
-  for (const map of [index, index.loose ?? new Map()]) {
-    for (const variant of variants) {
-      const hit = map.get(variant);
-      if (hit) return { id: hit.id, entityTypeId: hit.entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, cost: hit.cost ?? null, source: 'name' };
-    }
-  }
+  const alias = NAME_ALIASES.get(normalizeName(item?.name));
+  const found = (hit) => ({ id: hit.id, entityTypeId: hit.entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, cost: hit.cost ?? null, source: 'name' });
+  for (const variant of variants) if (index.get(variant)) return found(index.get(variant));
+  if (alias && (index.get(alias) ?? index.loose?.get(alias))) return found(index.get(alias) ?? index.loose.get(alias));
+  for (const variant of variants) if (index.loose?.get(variant)) return found(index.loose.get(variant));
   return null;
 }
