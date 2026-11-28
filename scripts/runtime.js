@@ -438,7 +438,7 @@ const api = {
    * Read-only catalog lookup: the D&D Beyond definitions whose name contains each
    * given name (case-insensitive), with how D&D Beyond stacks them. Writes nothing.
    */
-  async findDefinitions(characterId, names = []) {
+  async findDefinitions(characterId, names = [], { homebrew = false, limit = 12 } = {}) {
     const id = Number(characterId);
     if (!game.actors.filter((a) => targetFor(a)?.characterId === id).length) throw new Error(`${characterId} is not a mapped character`);
     const defs = await client.items(id, partyConfig().campaignId);
@@ -447,9 +447,9 @@ const api = {
       const key = normalizeName(name);
       out[name] = defs
         .map((x) => x?.definition ?? x)
-        .filter((d) => d?.name && normalizeName(d.name).includes(key))
-        .slice(0, 12)
-        .map((d) => ({ id: d.id, entityTypeId: d.entityTypeId, name: d.name, isLegacy: !!d.isLegacy, isHomebrew: !!d.isHomebrew, stackable: d.stackable ?? null, bundleSize: d.bundleSize ?? null, type: d.filterType ?? d.type ?? null }));
+        .filter((d) => d?.name && normalizeName(d.name).includes(key) && (!homebrew || d.isHomebrew))
+        .slice(0, limit)
+        .map((d) => ({ id: d.id, entityTypeId: d.entityTypeId, name: d.name, isLegacy: !!d.isLegacy, isHomebrew: !!d.isHomebrew, stackable: d.stackable ?? null, bundleSize: d.bundleSize ?? null, cost: d.cost ?? null, type: d.filterType ?? d.type ?? null }));
     }
     return out;
   },

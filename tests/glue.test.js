@@ -82,6 +82,8 @@ test('findDefinitions: catalog lookup by name (with how D&D Beyond stacks it), n
   const d = r['potion of healing'][0];
   for (const k of ['id', 'entityTypeId', 'name', 'isLegacy', 'stackable', 'bundleSize']) assert.ok(k in d, k);
   assert.deepEqual(r['No Such Thing'], []);
+  const hb = await api.findDefinitions(111, [''], { homebrew: true, limit: 100 });
+  assert.deepEqual(hb[''].map((d) => d.name), ['Bonegrinder Bell'], 'only the campaign homebrew');
   assert.equal(writes().length, before);
   await assert.rejects(api.findDefinitions(424242, ['Dagger']), /not a mapped character/);
 });

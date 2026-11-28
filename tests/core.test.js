@@ -54,6 +54,9 @@ test('matchDefinition: D&D Beyond\'s "Noun, Adjective" order and plural names (s
   assert.equal(id('Crossbow Bolt'), 3);
   assert.equal(id('Light Hammer'), 500, 'the name as written still wins');
   assert.equal(id('Bag of Holding'), null);
+  const potions = buildIndex([{ id: 5133, entityTypeId: 1, name: 'Potion of Healing (Greater)' }, { id: 5134, entityTypeId: 1, name: 'Potion of Healing (Superior)' }]);
+  assert.equal(matchDefinition({ name: 'Potion of Greater Healing' }, potions, MODULE_ID)?.id, 5133);
+  assert.equal(matchDefinition({ name: 'Potion of Superior Healing' }, potions, MODULE_ID)?.id, 5134);
 });
 
 test('matchDefinition by name carries how D&D Beyond stacks the item', () => {

@@ -20,7 +20,8 @@ export function normalizeName(name) {
 /**
  * Name variants tried in order: as written, without a trailing "(...)", "+1 X" ⇄ "X, +1",
  * then D&D Beyond's catalog forms: "Light Crossbow" → "Crossbow, Light" (last word first)
- * and the plural ("Crossbow Bolt" → "Crossbow Bolts").
+ * the plural ("Crossbow Bolt" → "Crossbow Bolts") and "X of Y Z" → "X of Z (Y)"
+ * ("Potion of Greater Healing" → "Potion of Healing (Greater)").
  */
 export function nameVariants(name) {
   const base = normalizeName(name);
@@ -37,6 +38,10 @@ export function nameVariants(name) {
     if (words.length >= 2) out.add([words.at(-1), ...words.slice(0, -1)].join(' '));
   }
   for (const v of plain) if (!v.endsWith('s')) out.add(`${v}s`);
+  for (const v of plain) {
+    const m = v.match(/^(.+ of) (\S+) (.+)$/);
+    if (m) out.add(`${m[1]} ${m[3]} ${m[2]}`);
+  }
   return [...out].filter(Boolean);
 }
 
