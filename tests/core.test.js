@@ -279,6 +279,10 @@ test('looksLikeImport: only big bursts of DDB-imported items', () => {
   assert.equal(looksLikeImport(imported, 8), true);
   assert.equal(looksLikeImport(loot, 8), false);
   assert.equal(looksLikeImport(imported.slice(0, 5), 8), false);
+  // Seen in the CoS world: items imported into a compendium carry ddbimporter.id 0 (no character row).
+  // A loot pile of them is loot, not a sheet rebuild.
+  const compendiumLoot = Array.from({ length: 12 }, () => ({ flags: { ddbimporter: { id: 0, definitionId: 5849109 } } }));
+  assert.equal(looksLikeImport(compendiumLoot, 8), false);
 });
 
 // --- engine ----------------------------------------------------------------

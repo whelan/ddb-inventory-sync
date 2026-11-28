@@ -128,6 +128,29 @@ Claude re-runs. No reloads.
 
 Report: `test-runs/<date>-phase2.md`.
 
+## Phase 2b — edge cases at the table, campaign A (Claude)
+
+Same setup as phase 2, live on Test A (Test Hero A), Bobby (Test Hero B) and the party. Each
+step is read back from D&D Beyond (`api.readCharacter`, `api.readParty`), not only from the log.
+
+1. **Unidentified items.** Unidentified → custom item under the unidentified name (no price, never
+   the DDB Importer definition); identify → the custom item is deleted and the real item added;
+   hide again → back to the custom item.
+2. **Loot of DDB-imported items.** A loot pile with more items than *import burst limit* that carry
+   `flags.ddbimporter` (world or compendium items imported from D&D Beyond): Take all syncs every
+   item; it is not mistaken for a DDB Importer rebuild.
+3. **Non-stackable stacks through Item Piles.** Give 1 of 3 Daggers to Bobby, sell 1 to a merchant,
+   put 1 in the party stash: the right number of rows everywhere, nothing left behind.
+4. **Reload in the middle.** `reloadPage`, then change a quantity, a Dagger stack and Ball Bearings:
+   still right (rows and bundle factors come from the item flags).
+5. **Party coins changed on D&D Beyond.** Lars (or the mock) moves gold into the party on D&D
+   Beyond, then Foundry's party gets coins: both count (party delta mode, read with `partyRead`).
+6. **Change and split.** A purchase in sp with only gp in the purse (Item Piles makes change), and
+   Item Piles *split* of loot coins between two characters at once.
+7. **Equip and attune live.** Equip and attune Cloak of Protection; equip one Dagger of a stack.
+
+Report: `test-runs/<date>-phase2b.md`.
+
 ## Phase 3 — The Forge + campaign B (Lars, then Claude)
 
 Lars:

@@ -55,7 +55,8 @@ export function linkRows(items, rows) {
  */
 export function looksLikeImport(batch, limit) {
   if (batch.length <= limit) return false;
-  const imported = batch.filter((d) => Number.isInteger(d?.flags?.ddbimporter?.id)).length;
+  // A rebuilt sheet carries each item's character row id; a compendium import carries id 0.
+  const imported = batch.filter((d) => Number.isInteger(d?.flags?.ddbimporter?.id) && d.flags.ddbimporter.id > 0).length;
   return imported * 2 >= batch.length;
 }
 
