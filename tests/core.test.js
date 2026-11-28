@@ -282,6 +282,23 @@ test('SyncQueue: one lane per character, in order, merges waiting ops', async ()
   assert.deepEqual(seen, ['9:', '1:', '3:3']);
 });
 
+test('SyncQueue: a change never jumps over a waiting removal of the same item (used up to 0, then bought again)', async () => {
+  const ran = [];
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const q = new SyncQueue(async (op) => {
+    if (op.kind === 'block') await gate;
+    ran.push(`${op.kind}${op.quantity ?? ''}`);
+  }, { coalesceKey, merge: mergeOps });
+  q.push({ kind: 'block', characterId: 1 });
+  q.push({ kind: 'quantity', itemId: 'a', characterId: 1, quantity: 2, delta: -1 });
+  q.push({ kind: 'remove', itemId: 'a', characterId: 1, quantity: 2 });
+  const done = q.push({ kind: 'quantity', itemId: 'a', characterId: 1, quantity: 1, delta: 1 });
+  release();
+  await done;
+  assert.deepEqual(ran, ['block', 'quantity2', 'remove2', 'quantity1']);
+});
+
 test('SyncQueue: failures are kept and can be retried', async () => {
   let failing = true;
   const seen = [];

@@ -30,10 +30,15 @@ export class SyncQueue {
     }
     const key = this.coalesceKey(op);
     if (key) {
-      const i = lane.pending.findIndex((p) => this.coalesceKey(p) === key);
-      if (i !== -1) {
-        lane.pending[i] = this.merge(lane.pending[i], op);
-        return lane.running ?? Promise.resolve();
+      // Fold into the last waiting op with the same key, unless another op for the same item
+      // waits after it (a removal in between must stay in between).
+      for (let i = lane.pending.length - 1; i >= 0; i--) {
+        const p = lane.pending[i];
+        if (this.coalesceKey(p) === key) {
+          lane.pending[i] = this.merge(p, op);
+          return lane.running ?? Promise.resolve();
+        }
+        if (op.itemId && p.itemId === op.itemId) break;
       }
     }
     lane.pending.push(op);
