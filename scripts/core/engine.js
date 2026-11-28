@@ -79,6 +79,8 @@ export class SyncEngine {
     Object.assign(this, { client, ids, planAddFor, log, dryRun, mode, verify, retries, sleep });
     /** Party items added without a row id answer: the row exists but cannot be found (the party cannot be read). */
     this._partyRowUnknown = new Set();
+    /** Items whose D&D Beyond row a player removed: in delta mode only what Foundry adds later goes back. */
+    this._deletedOnDdb = new Set();
   }
 
   async run(op) {
@@ -170,6 +172,7 @@ export class SyncEngine {
       const row = data.inventory.find((r) => r.id === known);
       if (row) return { row, data };
       this.ids.forget(op.itemId);
+      this._deletedOnDdb.add(op.itemId);
       this.log('info', `${op.name} is no longer on D&D Beyond (row #${known} gone)`, op);
       return { row: null, data };
     }
@@ -200,10 +203,15 @@ export class SyncEngine {
 
   // --- operations ------------------------------------------------------------
 
-  async _planAdd(op) {
+  async _planAdd(op, { quantity = null } = {}) {
+    // Already on D&D Beyond (a retried add whose item was added since, or whose verify failed after the write).
+    if (this.ids.get(op.itemId)?.ddbId) {
+      this.log('info', `${op.name} is already on D&D Beyond — not added again`, op);
+      return;
+    }
     const add = await this.planAddFor(op.itemId);
     if (!add) return;
-    await this._add({ ...add, itemId: op.itemId });
+    await this._add({ ...add, ...(quantity ? { quantity } : {}), itemId: op.itemId });
   }
 
   /**
@@ -402,8 +410,19 @@ export class SyncEngine {
   async _quantity(op) {
     const stack = this._stack(op);
     if (stack?.rows) return this._quantityRows(op, stack);
+    const foundryDelta = op.delta;
     op = this._inUnits(op);
     const { row } = await this._resolveRow(op);
+    if (!row && this._deletedOnDdb.has(op.itemId) && this._delta(op) && foundryDelta != null) {
+      // A player removed it on D&D Beyond: D&D Beyond holds 0, so only what Foundry adds goes back.
+      if (foundryDelta <= 0) {
+        this.log('info', `${op.name} was removed on D&D Beyond; Foundry went down too — nothing to send`, op);
+        return;
+      }
+      this._deletedOnDdb.delete(op.itemId);
+      this.log('info', `${op.name} was removed on D&D Beyond — adding the ${foundryDelta} Foundry added`, op);
+      return this._planAdd(op, { quantity: foundryDelta });
+    }
     if (!row) {
       if ((this._canRead(op) || this.ids.knownMissing?.(op.itemId)) && op.quantity > 0) {
         this.log('info', `${op.name} is not on D&D Beyond yet — adding it`, op);
