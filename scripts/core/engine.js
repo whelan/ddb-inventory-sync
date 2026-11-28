@@ -197,30 +197,155 @@ export class SyncEngine {
   }
 
   /**
-   * D&D Beyond can store less than an add asked for (seen live: Torch 13 → 10),
-   * but takes the full number through the quantity call. Only for one stackable
-   * row of single units; a bundle (Ball Bearings, 1000 per bag) or a
-   * non-stackable item (one row per copy) counts differently.
+   * POST inventory/item counts in bundles and stores at most 10 of them (seen
+   * live: Torch 13 → 10, Crossbow Bolts 40 → 200, Ball Bearings 1 → 1000), while
+   * the quantity call sets the exact number of units. After the add of a
+   * stackable item the engine sets the units it wanted.
    */
-  async _fixAddedQuantity(op, row) {
-    const d = op.definition;
-    if (!d || d.stackable !== true || (d.bundleSize ?? 1) !== 1 || !this._readsCharacter(op)) return;
+  async _fixAddedQuantity(op, row, units) {
+    if (op.definition?.stackable !== true || !this._readsCharacter(op)) return;
     let quantity = Number.isInteger(row.quantity) ? row.quantity : null;
-    if (quantity === null || quantity !== op.quantity) {
-      const now = (await this._read(op)).inventory.find((r) => r.id === row.id);
-      quantity = now?.quantity ?? null;
+    if (quantity !== units) quantity = (await this._read(op)).inventory.find((r) => r.id === row.id)?.quantity ?? null;
+    if (quantity === null || quantity === units) return;
+    await this._call(op, 'quantity', { id: row.id, quantity: units });
+    this.log('info', `${op.name}: D&D Beyond stored ${quantity}, set to ${units}`, op);
+  }
+
+  /** How D&D Beyond counts this item, as stored with it: { rows, definition } or { factor }. */
+  _stack(op) {
+    return this.ids.stackOf?.(op.itemId) ?? null;
+  }
+
+  /** The op in D&D Beyond units, for an item whose Foundry quantity counts bundles. */
+  _inUnits(op) {
+    const f = this._stack(op)?.factor ?? 1;
+    if (f === 1) return op;
+    const times = (n) => (n == null ? n : n * f);
+    return { ...op, quantity: times(op.quantity), delta: times(op.delta), previousQuantity: times(op.previousQuantity) };
+  }
+
+  /**
+   * Add `count` copies of a non-stackable item; D&D Beyond makes one row per
+   * copy (seen live: 3 Daggers → 3 rows of 1). Returns the new row ids, or
+   * null in dry run.
+   */
+  async _newRows(op, definition, count) {
+    const container = this._container(op);
+    const got = [];
+    const isDef = (r) => r?.definitionId === definition.id || r?.definition?.id === definition.id;
+    for (let left = count; left > 0; left -= 10) {
+      const json = await this._call(op, 'add', {
+        equipment: [{ entityId: definition.id, entityTypeId: definition.entityTypeId, quantity: Math.min(10, left), ...container }]
+      });
+      if (json.dryRun) return null;
+      got.push(...addedRows(json).filter((r) => isDef(r) && Number.isInteger(r.id)).map((r) => r.id));
     }
-    if (quantity === null || quantity === op.quantity) return;
-    await this._call(op, 'quantity', { id: row.id, quantity: op.quantity });
-    this.log('info', `${op.name}: D&D Beyond stored ${quantity}, set to ${op.quantity}`, op);
+    if (got.length < count && this._readsCharacter(op)) {
+      // The answer did not list every row: take the newest rows of this item nobody owns.
+      const known = new Set([...got, ...(this._stack(op)?.rows ?? [])]);
+      const fresh = (await this._read(op)).inventory
+        .filter((r) => isDef(r) && !known.has(r.id) && !(this.ids.isClaimed?.(r.id, op) ?? false))
+        .sort((a, b) => b.id - a.id)
+        .slice(0, count - got.length);
+      got.push(...fresh.map((r) => r.id));
+    }
+    return got;
+  }
+
+  async _verifyRows(op, present, gone = []) {
+    if (!this.verify() || this.dryRun() || !this._readsCharacter(op)) return;
+    const have = new Set((await this._read(op)).inventory.map((r) => r.id));
+    const missing = present.filter((id) => !have.has(id));
+    if (missing.length) throw new SyncError(`Verify failed: ${op.name} rows ${missing.map((id) => `#${id}`).join(', ')} are missing on D&D Beyond`);
+    const left = gone.filter((id) => have.has(id));
+    if (left.length) throw new SyncError(`Verify failed: ${op.name} rows ${left.map((id) => `#${id}`).join(', ')} are still on D&D Beyond`);
+  }
+
+  async _removeRowIds(op, rowIds) {
+    for (const id of rowIds) {
+      try {
+        await this._call(op, 'remove', { id, removeContainerContents: false });
+      } catch (err) {
+        if (err.ddbStatus !== 404) throw err;
+      }
+    }
+  }
+
+  async _storeRows(op, stack, rows) {
+    if (rows.length) {
+      await this.ids.set(op.itemId, rows[0]);
+      await this.ids.setStack?.(op.itemId, { ...stack, rows });
+    } else {
+      this.ids.forget(op.itemId);
+      await this.ids.setStack?.(op.itemId, null);
+    }
+  }
+
+  async _addRows(op) {
+    const definition = { id: op.definition.id, entityTypeId: op.definition.entityTypeId };
+    const rows = await this._newRows(op, definition, op.quantity);
+    if (rows === null) return;
+    if (!rows.length) return this._addWithoutRow(op);
+    await this._storeRows(op, { definition }, rows);
+    this.log('info', `Added ${op.quantity}× ${op.name} → ${rows.map((id) => `#${id}`).join(', ')}`, op);
+    if (rows.length < op.quantity) {
+      throw new SyncError(`${op.name}: asked for ${op.quantity} rows, found ${rows.length} on D&D Beyond`);
+    }
+    await this._verifyRows(op, rows);
+  }
+
+  _addWithoutRow(op) {
+    // Drop any stored id too: it may be one copied from another actor's item
+    // (Item Piles copies flags), which is not this row.
+    const unlinked = this.ids.unlink ? this.ids.unlink(op.itemId) : this.ids.release?.(op.itemId);
+    if (!this._readsCharacter(op)) this._partyRowUnknown.add(op.itemId);
+    this.log(
+      'warn',
+      this._readsCharacter(op)
+        ? `Added ${op.name}, but could not find its D&D Beyond row — later changes link it by name`
+        : `Added ${op.name} to the party inventory, but D&D Beyond did not answer its row id — remove it there by hand when it leaves the party`,
+      op
+    );
+    return unlinked;
+  }
+
+  async _quantityRows(op, stack) {
+    let rows = stack.rows;
+    if (this._readsCharacter(op) && !this.dryRun()) {
+      const have = new Set((await this._read(op)).inventory.map((r) => r.id));
+      rows = rows.filter((id) => have.has(id));
+    }
+    const target = this._delta(op) && op.delta != null ? Math.max(0, rows.length + op.delta) : op.quantity;
+    const before = rows.length;
+    let gone = [];
+    if (target > rows.length) {
+      const more = await this._newRows(op, stack.definition, target - rows.length);
+      if (more === null) return;
+      rows = [...rows, ...more];
+    } else if (target < rows.length) {
+      gone = rows.slice(target);
+      await this._removeRowIds(op, gone);
+      if (this.dryRun()) return;
+      rows = rows.slice(0, target);
+    }
+    if (rows.length !== stack.rows.length || gone.length || target !== before) await this._storeRows(op, stack, rows);
+    if (target === before) return;
+    this.log('info', `${op.name}: ${before} → ${rows.length} rows`, op);
+    await this._verifyRows(op, rows, gone);
   }
 
   async _add(op) {
+    if (op.definition?.stackable === false) return this._addRows(op);
     let json;
     const container = this._container(op);
+    const factor = op.definition?.factor ?? 1;
+    const units = op.quantity * factor;
     if (op.definition) {
+      const bundle = op.definition.bundleSize ?? 1;
+      // The add counts bundles (at most 10 stored); the quantity call below sets the exact units.
+      const quantity = op.definition.stackable === true && bundle > 1 ? Math.min(10, Math.max(1, Math.round(units / bundle))) : op.quantity;
       json = await this._call(op, 'add', {
-        equipment: [{ entityId: op.definition.id, entityTypeId: op.definition.entityTypeId, quantity: op.quantity, ...container }]
+        equipment: [{ entityId: op.definition.id, entityTypeId: op.definition.entityTypeId, quantity, ...container }]
       });
     } else {
       json = await this._call(op, 'customItem', {
@@ -248,26 +373,17 @@ export class SyncEngine {
     if (row && Number.isInteger(row.id)) {
       await this.ids.set(op.itemId, row.id);
       if (!op.definition) await this.ids.setCustom?.(op.itemId, customIdOfRow(row));
-      this.log('info', `Added ${op.quantity}× ${op.name}${op.definition ? '' : ' (custom)'} → #${row.id}`, op);
-      await this._fixAddedQuantity(op, row);
-      await this._verifyRow(op, row.id, { quantity: op.quantity });
-    } else {
-      // Drop any stored id too: it may be one copied from another actor's item
-      // (Item Piles copies flags), which is not this row.
-      if (this.ids.unlink) await this.ids.unlink(op.itemId);
-      else this.ids.release?.(op.itemId);
-      if (!this._readsCharacter(op)) this._partyRowUnknown.add(op.itemId);
-      this.log(
-        'warn',
-        this._readsCharacter(op)
-          ? `Added ${op.name}, but could not find its D&D Beyond row — later changes link it by name`
-          : `Added ${op.name} to the party inventory, but D&D Beyond did not answer its row id — remove it there by hand when it leaves the party`,
-        op
-      );
-    }
+      if (factor !== 1) await this.ids.setStack?.(op.itemId, { factor });
+      this.log('info', `Added ${op.quantity}× ${op.name}${op.definition ? '' : ' (custom)'}${factor !== 1 ? ` (${units} on D&D Beyond)` : ''} → #${row.id}`, op);
+      await this._fixAddedQuantity(op, row, units);
+      await this._verifyRow(op, row.id, { quantity: units });
+    } else await this._addWithoutRow(op);
   }
 
   async _quantity(op) {
+    const stack = this._stack(op);
+    if (stack?.rows) return this._quantityRows(op, stack);
+    op = this._inUnits(op);
     const { row } = await this._resolveRow(op);
     if (!row) {
       if ((this._readsCharacter(op) || this.ids.knownMissing?.(op.itemId)) && op.quantity > 0) {
@@ -292,6 +408,16 @@ export class SyncEngine {
   }
 
   async _remove(op) {
+    const stack = this._stack(op);
+    if (stack?.rows) {
+      await this._removeRowIds(op, stack.rows);
+      if (this.dryRun()) return;
+      this.ids.forget(op.itemId);
+      await this.ids.setStack?.(op.itemId, null);
+      this.log('info', `Removed ${op.name} (${stack.rows.map((id) => `#${id}`).join(', ')})`, op);
+      return this._verifyRows(op, [], stack.rows);
+    }
+    op = this._inUnits(op);
     const { row } = await this._resolveRow(op);
     if (!row) {
       if (!this._readsCharacter(op) && (this._partyRowUnknown.delete(op.itemId) || !this.ids.knownMissing?.(op.itemId))) {

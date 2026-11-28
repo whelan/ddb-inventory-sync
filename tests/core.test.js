@@ -14,7 +14,8 @@ import {
   planCurrency,
   planDelete,
   planUpdate,
-  priceInGp
+  priceInGp,
+  unitFactor
 } from '../scripts/core/planner.js';
 import { SyncQueue } from '../scripts/core/queue.js';
 import { SyncEngine, addedRows } from '../scripts/core/engine.js';
@@ -288,6 +289,7 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
   client.read = (id) => client.call(id, 'read');
   const missing = new Set();
   const customs = new Map();
+  const stacks = new Map();
   const ids = {
     get: (k) => (store.has(k) ? { ddbId: store.get(k) } : null),
     set: async (k, v) => {
@@ -305,9 +307,12 @@ function fakeDeps({ rows = [], currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0
       customs.delete(k);
     },
     customOf: (k) => customs.get(k) ?? null,
+    stackOf: (k) => stacks.get(k) ?? null,
+    setStack: async (k, v) => (v ? stacks.set(k, v) : stacks.delete(k)),
     setCustom: async (k, v) => customs.set(k, v),
     knownMissing: (k) => missing.has(k),
-    isClaimed: (id, op) => [...store.entries()].some(([k, v]) => v === id && k !== op.itemId)
+    isClaimed: (id, op) =>
+      [...store.entries()].some(([k, v]) => v === id && k !== op.itemId) || [...stacks.entries()].some(([k, v]) => k !== op.itemId && v.rows?.includes(id))
   };
   const logs = [];
   const engine = new SyncEngine({
@@ -359,16 +364,86 @@ test('engine add: D&D Beyond capped a stackable add (Torch 13 -> 10) -> the quan
   assert.deepEqual(calls.filter((c) => c.op === 'quantity').map((c) => c.payload), [{ id: ddb.rows[0].id, quantity: 13 }]);
 });
 
-test('engine add: no quantity fix-up for a non-stackable or bundled item, or without stacking info', async () => {
-  for (const definition of [{ id: 1, entityTypeId: 1, stackable: false, bundleSize: 1 }, { id: 406, entityTypeId: 2, stackable: true, bundleSize: 1000 }, { id: 3, entityTypeId: 20 }]) {
-    const { engine, calls } = fakeDeps({ verify: false });
-    engine.client.call = ((orig) => async (cid, op, payload) => {
-      if (op === 'add') payload = { ...payload, equipment: [{ ...payload.equipment[0], quantity: 1 }] };
-      return orig(cid, op, payload);
-    })(engine.client.call);
-    await engine.run(planCreate({ ...rope, system: { quantity: 3 } }, CHAR, { definition }).op);
-    assert.equal(calls.filter((c) => c.op === 'quantity').length, 0, JSON.stringify(definition));
-  }
+test('engine add: no quantity fix-up without stacking info (an item linked by flag)', async () => {
+  const { engine, calls } = fakeDeps({ verify: false });
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    if (op === 'add') payload = { ...payload, equipment: [{ ...payload.equipment[0], quantity: 1 }] };
+    return orig(cid, op, payload);
+  })(engine.client.call);
+  await engine.run(planCreate({ ...rope, system: { quantity: 3 } }, CHAR, { definition: { id: 3, entityTypeId: 20 } }).op);
+  assert.equal(calls.filter((c) => c.op === 'quantity').length, 0);
+});
+
+/** D&D Beyond's add as seen live: bundles, at most 10 stored; a non-stackable item gets one row per copy. */
+function ddbLikeAdd(engine, ddb, defs, calls = []) {
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    if (op !== 'add') return orig(cid, op, payload);
+    calls.push({ characterId: cid, op, payload });
+    const e = payload.equipment[0];
+    const d = defs[e.entityId];
+    const made = [];
+    const n = Math.min(10, e.quantity);
+    for (let i = 0; i < (d.stackable ? 1 : n); i++) {
+      const row = { id: ddb.nextId++, definitionId: e.entityId, name: d.name, quantity: d.stackable ? n * (d.bundleSize ?? 1) : 1 };
+      if (!e.containerEntityTypeId) ddb.rows.push(row);
+      made.push(row);
+    }
+    return { success: true, data: { addItems: made } };
+  })(engine.client.call);
+}
+const DAGGER = { id: 4, entityTypeId: 1, name: 'Dagger', stackable: false, bundleSize: 1, cost: 2 };
+const BEARINGS = { id: 406, entityTypeId: 2, name: 'Ball Bearings', stackable: true, bundleSize: 1000, cost: 1 };
+const BOLTS = { id: 3, entityTypeId: 1, name: 'Crossbow Bolts', stackable: true, bundleSize: 20, cost: 1 };
+const daggerItem = (q) => ({ _id: 'd1', name: 'Dagger', type: 'weapon', system: { quantity: q, price: { value: 2, denomination: 'gp' } } });
+
+test('unitFactor: a Foundry price near the cost per bundle counts bundles, near the cost per unit counts units', () => {
+  assert.equal(unitFactor({ system: { price: { value: 1, denomination: 'gp' } } }, BEARINGS), 1000);
+  assert.equal(unitFactor({ system: { price: { value: 5, denomination: 'cp' } } }, BOLTS), 1);
+  assert.equal(unitFactor({ system: {} }, BEARINGS), 1, 'no price: units');
+  assert.equal(unitFactor({ system: { price: { value: 1, denomination: 'gp' } } }, { bundleSize: 1, cost: 1 }), 1);
+});
+
+test('engine: a non-stackable stack is one D&D Beyond row per copy (Dagger ×3 → 3 rows), and they follow the quantity', async () => {
+  const { engine, ddb, store } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 4: DAGGER });
+  ddb.rows.push({ id: 10, definitionId: 4, name: 'Dagger', quantity: 1 }); // a player's own dagger
+  await engine.run(planCreate(daggerItem(3), CHAR, { definition: DAGGER }).op);
+  const mine = engine.ids.stackOf('d1').rows;
+  assert.equal(mine.length, 3);
+  assert.equal(ddb.rows.filter((r) => r.definitionId === 4).length, 4);
+  assert.equal(store.get('d1'), mine[0]);
+  await engine.run({ kind: 'quantity', itemId: 'd1', name: 'Dagger', characterId: 111, scope: 'character', quantity: 1, delta: -2, previousQuantity: 3 });
+  assert.deepEqual(engine.ids.stackOf('d1').rows, [mine[0]]);
+  assert.equal(ddb.rows.filter((r) => r.definitionId === 4).length, 2);
+  await engine.run({ kind: 'quantity', itemId: 'd1', name: 'Dagger', characterId: 111, scope: 'character', quantity: 2, delta: 1, previousQuantity: 1 });
+  assert.equal(engine.ids.stackOf('d1').rows.length, 2);
+  await engine.run({ kind: 'remove', itemId: 'd1', name: 'Dagger', characterId: 111, scope: 'character', quantity: 2 });
+  assert.deepEqual(ddb.rows.map((r) => r.id), [10], "only the player's own dagger is left");
+  assert.equal(engine.ids.stackOf('d1'), null);
+});
+
+test('engine: more than 10 non-stackable copies are added in batches of 10', async () => {
+  const { engine, ddb, calls } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 4: DAGGER }, calls);
+  await engine.run(planCreate(daggerItem(13), CHAR, { definition: DAGGER }).op);
+  assert.deepEqual(calls.filter((c) => c.op === 'add').map((c) => c.payload.equipment[0].quantity), [10, 3]);
+  assert.equal(engine.ids.stackOf('d1').rows.length, 13);
+});
+
+test('engine: a bundle counted in bags (Ball Bearings ×1 = 1000) and in pieces (Crossbow Bolt ×40 = 40)', async () => {
+  const { engine, ddb, calls } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 406: BEARINGS, 3: BOLTS }, calls);
+  const bag = { _id: 'b1', name: 'Ball Bearings', type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } };
+  await engine.run(planCreate(bag, CHAR, { definition: BEARINGS }).op);
+  assert.equal(ddb.rows.find((r) => r.definitionId === 406).quantity, 1000);
+  assert.deepEqual(engine.ids.stackOf('b1'), { factor: 1000 });
+  await engine.run({ kind: 'quantity', itemId: 'b1', name: 'Ball Bearings', characterId: 111, scope: 'character', quantity: 2, delta: 1, previousQuantity: 1 });
+  assert.equal(ddb.rows.find((r) => r.definitionId === 406).quantity, 2000);
+  const bolts = { _id: 'c1', name: 'Crossbow Bolt', type: 'consumable', system: { quantity: 40, price: { value: 5, denomination: 'cp' } } };
+  await engine.run(planCreate(bolts, CHAR, { definition: BOLTS }).op);
+  assert.equal(calls.filter((c) => c.op === 'add').at(-1).payload.equipment[0].quantity, 2, 'two bundles of 20');
+  assert.equal(ddb.rows.find((r) => r.definitionId === 3).quantity, 40);
+  assert.equal(engine.ids.stackOf('c1'), null);
 });
 
 test('engine add to the party: campaign container; custom items carry partyId; no reads', async () => {

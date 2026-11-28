@@ -61,7 +61,8 @@ export function buildIndex(definitions) {
       isHomebrew: !!d.isHomebrew,
       isLegacy: !!d.isLegacy,
       stackable: typeof d.stackable === 'boolean' ? d.stackable : null,
-      bundleSize: Number.isInteger(d.bundleSize) ? d.bundleSize : null
+      bundleSize: Number.isInteger(d.bundleSize) ? d.bundleSize : null,
+      cost: Number.isFinite(Number(d.cost)) && d.cost !== null ? Number(d.cost) : null
     };
     const existing = index.get(key);
     if (!existing || rank(entry) > rank(existing)) index.set(key, entry);
@@ -88,7 +89,7 @@ export function matchDefinition(item, index, moduleId) {
   if (!index) return null;
   for (const variant of nameVariants(item?.name)) {
     const hit = index.get(variant);
-    if (hit) return { id: hit.id, entityTypeId: hit.entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, source: 'name' };
+    if (hit) return { id: hit.id, entityTypeId: hit.entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, cost: hit.cost ?? null, source: 'name' };
   }
   return null;
 }

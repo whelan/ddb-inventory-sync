@@ -25,17 +25,20 @@ import { pathToFileURL } from 'node:url';
 
 export const ENTITY = { CHARACTER: 1581111423, ITEM: 1439493548, CAMPAIGN: 618115330 };
 
+// stackable / bundleSize / cost as D&D Beyond's catalog has them (seen live 2026-11-28).
 export const DEFINITIONS = [
-  { id: 2, entityTypeId: 1439493548, name: 'Potion of Healing', isHomebrew: false, isLegacy: false },
-  { id: 9002, entityTypeId: 1439493548, name: 'Potion of Healing', isHomebrew: false, isLegacy: true },
-  { id: 3, entityTypeId: 2103445194, name: 'Rope, Hempen (50 feet)', isHomebrew: false, isLegacy: false },
-  { id: 4, entityTypeId: 1782728300, name: 'Dagger', isHomebrew: false, isLegacy: false },
-  { id: 5, entityTypeId: 1782728300, name: 'Longsword', isHomebrew: false, isLegacy: false },
-  { id: 6, entityTypeId: 2103445194, name: 'Torch', isHomebrew: false, isLegacy: false },
-  { id: 7, entityTypeId: 2103445194, name: 'Rations (1 day)', isHomebrew: false, isLegacy: false },
-  { id: 8, entityTypeId: 701257905, name: 'Chain Mail', isHomebrew: false, isLegacy: false },
-  { id: 9, entityTypeId: 2103445194, name: "Healer's Kit", isHomebrew: false, isLegacy: false },
-  { id: 777, entityTypeId: 112130694, name: 'Bonegrinder Bell', isHomebrew: true, isLegacy: false }
+  { id: 2, entityTypeId: 1439493548, name: 'Potion of Healing', isHomebrew: false, isLegacy: false, stackable: true, bundleSize: 1, cost: 50 },
+  { id: 9002, entityTypeId: 1439493548, name: 'Potion of Healing', isHomebrew: false, isLegacy: true, stackable: true, bundleSize: 1, cost: 50 },
+  { id: 3, entityTypeId: 2103445194, name: 'Rope, Hempen (50 feet)', isHomebrew: false, isLegacy: false, stackable: true, bundleSize: 1, cost: 1 },
+  { id: 4, entityTypeId: 1782728300, name: 'Dagger', isHomebrew: false, isLegacy: false, stackable: false, bundleSize: 1, cost: 2 },
+  { id: 5, entityTypeId: 1782728300, name: 'Longsword', isHomebrew: false, isLegacy: false, stackable: false, bundleSize: 1, cost: 15 },
+  { id: 6, entityTypeId: 2103445194, name: 'Torch', isHomebrew: false, isLegacy: false, stackable: true, bundleSize: 1, cost: 0.01 },
+  { id: 7, entityTypeId: 2103445194, name: 'Rations (1 day)', isHomebrew: false, isLegacy: false, stackable: true, bundleSize: 1, cost: 0.5 },
+  { id: 8, entityTypeId: 701257905, name: 'Chain Mail', isHomebrew: false, isLegacy: false, stackable: false, bundleSize: 1, cost: 75 },
+  { id: 9, entityTypeId: 2103445194, name: "Healer's Kit", isHomebrew: false, isLegacy: false, stackable: false, bundleSize: 1, cost: 5 },
+  { id: 406, entityTypeId: 2103445194, name: 'Ball Bearings', isHomebrew: false, isLegacy: false, stackable: true, bundleSize: 1000, cost: 1 },
+  { id: 510, entityTypeId: 1782728300, name: 'Bolts', isHomebrew: false, isLegacy: false, stackable: true, bundleSize: 20, cost: 1 },
+  { id: 777, entityTypeId: 112130694, name: 'Bonegrinder Bell', isHomebrew: true, isLegacy: false, stackable: false, bundleSize: 1, cost: 10 }
 ];
 
 const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'];
@@ -137,7 +140,11 @@ export function createMockProxy({ cobalt = null, campaignId = 999, characters = 
           if (!definition) return fail(400, `Unknown definition ${e.entityId}`);
           const toParty = e.containerEntityTypeId === ENTITY.CAMPAIGN;
           if (toParty && e.containerEntityId !== c.campaignId) return fail(400, 'Character is not in that campaign');
-          added.push(newRow(c, { definition, quantity: e.quantity, toParty }));
+          // Like D&D Beyond: the quantity counts bundles and at most 10 are stored;
+          // a non-stackable item gets one row per copy.
+          const n = Math.max(1, Math.min(10, e.quantity));
+          if (definition.stackable === false) for (let i = 0; i < n; i++) added.push(newRow(c, { definition, quantity: 1, toParty }));
+          else added.push(newRow(c, { definition, quantity: n * (definition.bundleSize ?? 1), toParty }));
         }
         return ok({ addItems: state.config.dropRowIds ? [] : added });
       }

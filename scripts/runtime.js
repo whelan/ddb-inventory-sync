@@ -31,13 +31,14 @@ import {
   planCurrency,
   planDelete,
   planUpdate,
-  quantityOf
+  quantityOf,
+  unitFactor
 } from './core/planner.js';
 import { SyncQueue } from './core/queue.js';
 import { SyncEngine } from './core/engine.js';
 import { invertMapping, resolveTarget } from './core/targets.js';
 import { ProxyClient } from './core/client.js';
-import { linkRows, looksLikeImport } from './core/linker.js';
+import { linkRows, linkStacks, looksLikeImport } from './core/linker.js';
 import { runDiagnostics, runSelfTest, renderReport } from './core/selftest.js';
 import { runScenarios, TEST_NAMES } from './core/scenarios.js';
 import { registerSettings, setting, foreignSetting } from './settings.js';
@@ -95,6 +96,12 @@ const client = new ProxyClient({
 // --- Row ids: Foundry item uuid -> D&D Beyond inventory row ---------------------
 const memory = new Map(); // uuid -> { ddbId } | null (null: known to have no row yet)
 const customMemory = new Map(); // uuid -> customItems id | null (null: a copy's flag is not its own)
+// uuid -> how D&D Beyond counts the item: { rows, definition } (one row per copy) or { factor } (bundles) | null
+const stackMemory = new Map();
+const stackFlag = (item) => {
+  const s = item?.getFlag?.(MODULE_ID, 'stack');
+  return s && (Array.isArray(s.rows) || Number.isInteger(s.factor)) ? s : null;
+};
 const storedId = (item) => item?.getFlag?.(MODULE_ID, 'ddbId') ?? item?.flags?.ddbimporter?.id ?? null;
 const ids = {
   get(uuid) {
@@ -117,9 +124,10 @@ const ids = {
   async unlink(uuid) {
     memory.delete(uuid);
     customMemory.set(uuid, null);
+    stackMemory.set(uuid, null);
     const item = fromUuidSync(uuid);
-    if (item && (storedId(item) || item.getFlag?.(MODULE_ID, 'ddbCustomId'))) {
-      await item.update({ [`flags.${MODULE_ID}.ddbId`]: 0, [`flags.${MODULE_ID}.ddbCustomId`]: 0 }, { [SKIP_OPTION]: { skip: true } });
+    if (item && (storedId(item) || item.getFlag?.(MODULE_ID, 'ddbCustomId') || stackFlag(item))) {
+      await item.update({ [`flags.${MODULE_ID}.ddbId`]: 0, [`flags.${MODULE_ID}.ddbCustomId`]: 0, [`flags.${MODULE_ID}.stack`]: null }, { [SKIP_OPTION]: { skip: true } });
     }
   },
   /** A custom item's id in D&D Beyond's customItems (needed to delete it). */
@@ -132,15 +140,30 @@ const ids = {
     const item = fromUuidSync(uuid);
     if (item) await item.update({ [`flags.${MODULE_ID}.ddbCustomId`]: customId || 0 }, { [SKIP_OPTION]: { skip: true } });
   },
+  /** How D&D Beyond counts this item: { rows: [row ids], definition } or { factor }; null for a plain stack. */
+  stackOf(uuid) {
+    if (stackMemory.has(uuid)) return stackMemory.get(uuid);
+    return stackFlag(fromUuidSync(uuid));
+  },
+  async setStack(uuid, stack) {
+    stackMemory.set(uuid, stack ?? null);
+    const item = fromUuidSync(uuid);
+    if (item) await item.update({ [`flags.${MODULE_ID}.stack`]: stack ?? null }, { [SKIP_OPTION]: { skip: true } });
+  },
   knownMissing(uuid) {
     return memory.has(uuid) && memory.get(uuid) === null;
   },
   /** Is this row already owned by another item synced to the same character? */
   isClaimed(ddbId, op) {
     for (const [uuid, ref] of memory) if (uuid !== op.itemId && ref?.ddbId === ddbId) return true;
+    for (const [uuid, s] of stackMemory) if (uuid !== op.itemId && s?.rows?.includes(ddbId)) return true;
     for (const actor of game.actors) {
       if (targetFor(actor)?.characterId !== op.characterId) continue;
-      for (const item of actor.items) if (item.uuid !== op.itemId && !memory.has(item.uuid) && storedId(item) === ddbId) return true;
+      for (const item of actor.items) {
+        if (item.uuid === op.itemId) continue;
+        if (!memory.has(item.uuid) && storedId(item) === ddbId) return true;
+        if (!stackMemory.has(item.uuid) && stackFlag(item)?.rows?.includes(ddbId)) return true;
+      }
     }
     return false;
   }
@@ -241,6 +264,7 @@ function registerHooks() {
     // A copy made by a transfer carries the source's row id (and custom item id); it gets its own.
     memory.set(item.uuid, null);
     customMemory.set(item.uuid, null);
+    stackMemory.set(item.uuid, null);
     pendingCreates.add(item.uuid);
     batch(
       'create',
@@ -251,6 +275,7 @@ function registerHooks() {
         // An imported item already has its D&D Beyond row: keep the id it carries.
         pendingCreates.delete(item.uuid);
         memory.delete(item.uuid);
+        stackMemory.delete(item.uuid);
       }
     );
   });
@@ -293,6 +318,7 @@ function registerHooks() {
       memory.set(item.uuid, ddbId ? { ddbId } : null);
     }
     if (!customMemory.has(item.uuid)) customMemory.set(item.uuid, item.getFlag?.(MODULE_ID, 'ddbCustomId') || null);
+    if (!stackMemory.has(item.uuid)) stackMemory.set(item.uuid, stackFlag(item));
     const data = item.toObject(false);
     batch('delete', item.parent, data, () => queue.push({ ...op, itemId: item.uuid }));
   });
@@ -495,9 +521,19 @@ const api = {
         ddbId: storedId(i),
         definitionId: i.flags?.ddbimporter?.definitionId ?? i.getFlag(MODULE_ID, 'definition')?.id ?? null
       }));
-    const result = linkRows(items, json.data.inventory);
+    const rows = json.data.inventory;
+    const result = linkRows(items, rows);
     for (const { uuid, ddbId } of result.links) await ids.set(uuid, ddbId);
-    log('info', `Linked ${result.links.length} items on ${actor.name}; ${result.unmatchedItems.length} Foundry-only, ${result.unmatchedRows.length} DDB-only`);
+    // How D&D Beyond counts each item: one row per copy, or bundles.
+    const defs = new Map((await client.items(target.characterId, partyConfig().campaignId)).map((x) => x?.definition ?? x).map((d) => [d.id, d]));
+    const linked = items
+      .map((i) => ({ ...i, ddbId: result.links.find((l) => l.uuid === i.uuid)?.ddbId ?? i.ddbId, data: fromUuidSync(i.uuid)?.toObject(false) }))
+      .filter((i) => i.ddbId && rows.some((r) => r.id === i.ddbId));
+    const claimed = new Set(linked.map((i) => i.ddbId));
+    for (const i of items) for (const id of ids.stackOf(i.uuid)?.rows ?? []) if (!linked.some((l) => l.uuid === i.uuid)) claimed.add(id);
+    result.stacks = linkStacks(linked, rows, defs, unitFactor, claimed);
+    for (const { uuid, stack } of result.stacks) await ids.setStack(uuid, stack);
+    log('info', `Linked ${result.links.length} items on ${actor.name}; ${result.unmatchedItems.length} Foundry-only, ${result.unmatchedRows.length} DDB-only; ${result.stacks.length} counted as rows or bundles`);
     return result;
   },
 

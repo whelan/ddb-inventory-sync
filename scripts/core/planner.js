@@ -103,6 +103,22 @@ export function priceInGp(price) {
   return Math.round(value * rate * 100) / 100;
 }
 
+/**
+ * How many D&D Beyond units one Foundry unit is. D&D Beyond counts a bundle
+ * item in units (Ball Bearings: 1000 per bag, Bolts: 20 per bundle), while a
+ * Foundry item may count bags (dnd5e "Ball Bearings", 1 gp) or single pieces
+ * (dnd5e "Crossbow Bolt", 0.05 gp). The price tells which: a Foundry price near
+ * D&D Beyond's cost per bundle means Foundry counts bundles.
+ */
+export function unitFactor(itemData, definition) {
+  const bundle = definition?.bundleSize;
+  if (!Number.isInteger(bundle) || bundle <= 1) return 1;
+  const price = priceInGp(itemData?.system?.price);
+  const cost = Number(definition?.cost);
+  if (price === null || !Number.isFinite(cost) || cost <= 0) return 1;
+  return Math.abs(price - cost) < Math.abs(price - cost / bundle) ? bundle : 1;
+}
+
 function weightOf(itemData) {
   const w = Number(itemData?.system?.weight?.value ?? itemData?.system?.weight);
   return Number.isFinite(w) && w >= 0 ? w : null;
@@ -134,6 +150,8 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom' 
     // How D&D Beyond stacks it (from the catalog), so the engine can fix up a capped add.
     if (typeof definition.stackable === 'boolean') def.stackable = definition.stackable;
     if (Number.isInteger(definition.bundleSize)) def.bundleSize = definition.bundleSize;
+    const factor = unitFactor(itemData, definition);
+    if (factor !== 1) def.factor = factor;
     return { op: { ...base, definition: def } };
   }
   if (unmatched === 'skip') return { op: null, reason: `no D&D Beyond item named "${itemData.name}"`, unmatched: true };

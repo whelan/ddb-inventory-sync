@@ -329,6 +329,33 @@ test('link pairs existing items with their rows', async () => {
   assert.equal(item.getFlag(MODULE_ID, 'ddbId'), 1);
 });
 
+test('link: a non-stackable stack claims one row per copy; a bundle counted in bags gets its factor', async () => {
+  for (const id of [1, 2, 3]) ddb().inventory.push({ id, definitionId: 4, definitionTypeId: 1782728300, name: 'Dagger', quantity: 1, entityTypeId: 1782728300 });
+  ddb().inventory.push({ id: 4, definitionId: 406, definitionTypeId: 2103445194, name: 'Ball Bearings', quantity: 1000, entityTypeId: 2103445194 });
+  const pc = game.actors.get('pc1');
+  const daggers = await pc.createItem({ name: 'Dagger', type: 'weapon', system: { quantity: 2, price: { value: 2, denomination: 'gp' } } }, { [MODULE_ID]: { skip: true } });
+  const bag = await pc.createItem({ name: 'Ball Bearings', type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { [MODULE_ID]: { skip: true } });
+  await api.link(pc);
+  assert.equal(daggers.getFlag(MODULE_ID, 'stack').rows.length, 2, 'two of the three dagger rows');
+  assert.deepEqual(bag.getFlag(MODULE_ID, 'stack'), { factor: 1000 });
+  await daggers.update({ system: { quantity: 1 } });
+  await bag.update({ system: { quantity: 2 } });
+  await settle();
+  assert.equal(ddb().inventory.filter((r) => r.name === 'Dagger').length, 2, 'one of ours left, the unclaimed one stays');
+  assert.equal(ddb().inventory.find((r) => r.name === 'Ball Bearings').quantity, 2000);
+});
+
+test('buying 3 daggers makes 3 rows on D&D Beyond; deleting the stack removes all 3', async () => {
+  const pc = game.actors.get('pc1');
+  const d = await pc.createItem({ name: 'Dagger', type: 'weapon', system: { quantity: 3, price: { value: 2, denomination: 'gp' } } });
+  await settle();
+  assert.equal(ddb().inventory.filter((r) => r.name === 'Dagger').length, 3);
+  assert.deepEqual(api.failed, []);
+  await d.delete();
+  await settle();
+  assert.equal(ddb().inventory.filter((r) => r.name === 'Dagger').length, 0);
+});
+
 test('diagnose reports no failures against the mock', async () => {
   const report = await api.diagnose();
   const fails = report.filter((r) => r.status === 'fail');
