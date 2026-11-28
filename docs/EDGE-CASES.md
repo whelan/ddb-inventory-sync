@@ -9,6 +9,7 @@ What the module does in each situation, and the test that holds it there
 | Situation | Behaviour | Test |
 |---|---|---|
 | Several GMs, or a player makes the change | Only the active GM client sends; it sees every client's change | glue *ignored: …another GM client* |
+| ⚠ The same GM user in two tabs or on two devices | **Both send** (Foundry keeps several sockets per user, and `activeGM.isSelf` is true in each): keep one GM tab open | (open — needs a sender election) |
 | No GM online | Nothing is sent and nothing is queued — changes while no GM is connected are not synced | (by design) |
 | Merchant, loot pile, any actor that is not mapped | Ignored | glue *ignored: merchant…* |
 | Unlinked token of a PC (shares the actor id) | Ignored | glue *ignored: …unlinked token copy* |
@@ -28,6 +29,7 @@ What the module does in each situation, and the test that holds it there
 | Actor update with coins **and** other data | Not sent | glue *an import updating many fields* |
 | Loot pile take of many plain items | Sent — only bursts of mostly imported items trip the guard | glue *a loot pile take* |
 | Loot of items DDB Importer put in a compendium (`ddbimporter.id` 0) | Sent — only a real character row id (> 0) counts as an import | core *looksLikeImport* |
+| A player hands 9+ DDB-imported items to another player | Sent: new items count as imported only if their ids are this character's own rows (one read); removed items only if their ids are not now on another actor. D&D Beyond unreadable → stays an import | glue *a player hands 10…*, *a DDB Importer re-import…* |
 
 ## Items
 
@@ -44,14 +46,21 @@ What the module does in each situation, and the test that holds it there
 | Item not on D&D Beyond grows | Added with its stack | core *engine quantity on an item not on D&D Beyond* |
 | Add answers without row ids | Row found by reading (newest unclaimed match) | core *engine add: no row id*, glue *answers an add without row ids* |
 | Row deleted on D&D Beyond, then removed in Foundry | Nothing to do, no error | core *engine remove …already gone* |
+| Row deleted on D&D Beyond, then Foundry +1 | Delta mode: only the +1 goes back (not the whole Foundry stack); a Foundry decrease sends nothing | glue *a row the player deleted…* |
+| Add retried (`retryFailed`) after the item got its row another way, or after a verify failure | Not added again | glue *retryFailed after the item was added…* |
+| Used up to 0, then bought again while the queue is busy | The change never jumps over the waiting removal | core *SyncQueue: a change never jumps…* |
+| Item arrives equipped / attuned (or is equipped before its add goes out) | Equipped / attuned on its new row (characters, *Sync equipped* on) | glue *an item that arrives equipped…* |
+| Copy carrying another item's row ids (transfer, Foundry duplicate) | Ids cleared on the item when its add is queued (also in dry run), so a reload cannot bring them back | glue *a copy that carries…* |
 | Quantity set to 0 | Removal | core *planUpdate* |
 | Equip / attune | Sent for characters, skipped when D&D Beyond already agrees, not for the party | core *engine equipped*, glue *equip and attune* |
 | Item inside a Foundry container | Added to the character's root on D&D Beyond (container moves are not synced) | (known limit) |
 | Party inventory | Read with the proxy's `partyRead` (the sheet's `party/inventory/{campaignId}`), so it is linked, verified and in delta mode like a character | core *engine add to the party*, glue *readParty* |
-| Name in a different form on D&D Beyond | Also tried: "Light Crossbow" → "Crossbow, Light", plural, "Potion of Greater Healing" → "Potion of Healing (Greater)" | core *matchDefinition: D&D Beyond's…* |
+| Older ddb-proxy without `partyRead` | Probed once: the party is written without reading (coins absolute), one warning; diagnostics shows "Party inventory read" | core *older proxy without partyRead*, glue *diagnose* |
+| Gold moved into the party on D&D Beyond | Kept (delta), but Foundry's party purse does not learn it (sync is one way) | (by design) |
+| Name in a different form on D&D Beyond | Combined variants: +N off/on, " Armor", "Flask of" / " Bottle" / " Set", both word rotations, "X of Y Z", plural; D&D Beyond names without "(...)" last. Live run: 852/885 of `dnd5e.items` and 567/635 of `dnd5e.equipment24` matched; the rest are traps, Deck of Many Things cards, "… Armor of Resistance" | core *matchDefinition: armor, +N…* |
 | Non-stackable stack (3 Daggers) | One D&D Beyond row per copy; the item keeps all row ids (flag `stack`), quantity changes add or remove rows, removal removes all; adds go in batches of 10. A row D&D Beyond stacks anyway (Piton ×4) is a plain stack | core *non-stackable…*, glue *buying 3 daggers* |
 | Add of a stackable item | D&D Beyond's add counts bundles and keeps at most 10 (Torch 13 → 10, Bolts 40 → 200); the quantity is set right after | core *capped a stackable add* |
-| Bundle item (Ball Bearings, Bolts) | D&D Beyond counts units; a Foundry item priced per bundle counts bags and is multiplied, one priced per piece is not | core *unitFactor*, *bundle counted in bags* |
+| Bundle item (Ball Bearings, Bolts) | D&D Beyond counts units; a Foundry item priced per bundle counts bags and is multiplied, one priced per piece is not; ammunition and a stack of a bundle or more always count pieces. Still ambiguous: one piece of a bundle item priced at the bundle price | core *unitFactor*, *bundle counted in bags* |
 | Item matched by a flag | Still gets stacking info from the catalog (keyed `entityTypeId:id`, ids repeat across types) | core *matchDefinition by flag…* |
 | Unidentified item (dnd5e) | Custom item under the unidentified name and description, no price, never the DDB Importer definition; identify (or hide again) replaces it | core *planCreate: an unidentified item*, glue *an unidentified magic item* |
 | Existing items linked before this version | `api.link` gives them their rows and bundle factor and clears a wrong one | glue *link: a non-stackable stack…* |
