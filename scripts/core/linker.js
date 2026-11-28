@@ -53,10 +53,11 @@ export function linkRows(items, rows) {
  * (DDB Importer rebuilding the sheet) rather than loot: big, and mostly items
  * that already carry a D&D Beyond inventory id.
  */
-export function looksLikeImport(batch, limit) {
+export function looksLikeImport(batch, limit, { owns = () => true } = {}) {
   if (batch.length <= limit) return false;
   // A rebuilt sheet carries each item's character row id; a compendium import carries id 0.
-  const imported = batch.filter((d) => Number.isInteger(d?.flags?.ddbimporter?.id) && d.flags.ddbimporter.id > 0).length;
+  // `owns(id)` narrows it to ids that are this actor's own (a trade carries another character's).
+  const imported = batch.filter((d) => Number.isInteger(d?.flags?.ddbimporter?.id) && d.flags.ddbimporter.id > 0 && owns(d.flags.ddbimporter.id)).length;
   return imported * 2 >= batch.length;
 }
 

@@ -246,15 +246,46 @@ function batch(kind, actor, data, send, onSkip = () => {}) {
   if (!b) batches.set(key, (b = { entries: [], timer: null }));
   b.entries.push({ data, send, onSkip }); // each entry keeps its own callbacks
   clearTimeout(b.timer);
-  b.timer = setTimeout(() => {
+  b.timer = setTimeout(async () => {
     batches.delete(key);
-    if (looksLikeImport(b.entries.map((e) => e.data), setting('importBurstLimit'))) {
+    const data = b.entries.map((e) => e.data);
+    const limit = setting('importBurstLimit');
+    let isImport = looksLikeImport(data, limit);
+    if (isImport) {
+      // A trade between two players also carries DDB Importer row ids, but another character's:
+      // new items whose ids are not rows of this character, or removed items whose ids now sit on
+      // another actor, are a trade. If D&D Beyond cannot be read, it stays an import (never risk
+      // sending an import's deletes).
+      const owns = await ownedIds(kind, actor, data).catch(() => null);
+      if (owns) isImport = looksLikeImport(data, limit, { owns });
+    }
+    if (isImport) {
       log('warn', `Skipped ${b.entries.length} ${kind === 'create' ? 'new' : 'removed'} items on ${actor.name}: looks like a character import`);
       for (const e of b.entries) e.onSkip();
       return;
     }
     for (const e of b.entries) e.send();
   }, BATCH_MS);
+}
+
+/** For the import guard: which DDB Importer ids in a burst are this actor's own. */
+async function ownedIds(kind, actor, data) {
+  if (kind === 'create') {
+    const target = targetFor(actor);
+    if (!target) return null;
+    const read = await engine._read({ characterId: target.characterId, scope: target.kind, container: target.container });
+    const rows = new Set(read.inventory.map((r) => r.id));
+    return (id) => rows.has(id);
+  }
+  const elsewhere = new Set();
+  for (const other of game.actors) {
+    if (other.id === actor.id) continue;
+    for (const item of other.items) {
+      const id = item.flags?.ddbimporter?.id;
+      if (Number.isInteger(id) && id > 0) elsewhere.add(id);
+    }
+  }
+  return (id) => !elsewhere.has(id);
 }
 
 const hookIds = [];

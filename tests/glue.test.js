@@ -230,6 +230,8 @@ test('DDB Importer rebuild: a burst of deletes and creates of imported items is 
   const imported = [];
   for (let i = 0; i < 12; i++) imported.push(await pc.createItem(potion(1, { flags: { ddbimporter: { id: 500 + i } } }), { [MODULE_ID]: { skip: true } }));
   for (const item of imported) await item.delete();
+  // The import recreates the character's own D&D Beyond rows.
+  for (let i = 0; i < 12; i++) ddb().inventory.push({ id: 600 + i, definitionId: 2, definitionTypeId: 1439493548, name: 'Potion of Healing', quantity: 1, entityTypeId: 1439493548 });
   for (let i = 0; i < 12; i++) await pc.createItem(potion(1, { flags: { ddbimporter: { id: 600 + i } } }));
   await settle();
   assert.equal(writes().length, 0);
@@ -457,4 +459,54 @@ test('the mock status page and state endpoint answer', async () => {
   assert.ok(Array.isArray((await (await fetch(`${base}/mock/state`)).json()).characters));
   const pre = await fetch(`${base}/proxy/inventory`, { method: 'OPTIONS' });
   assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+});
+
+// --- Edge cases found 2026-11-28 ---------------------------------------------------
+test('retryFailed after the item was added another way does not add it twice', async () => {
+  mock.state.failures.push({ status: 400, count: 1, op: 'add' });
+  const pc = game.actors.get('pc1');
+  const p = await pc.createItem(potion(1));
+  await settle();
+  await p.update({ system: { quantity: 2 } }); // grows -> "not on D&D Beyond yet — adding it"
+  await settle();
+  api.retryFailed();
+  await settle();
+  assert.deepEqual(ddb().inventory.map((r) => [r.name, r.quantity]), [['Potion of Healing', 2]]);
+});
+
+test('a row the player deleted on D&D Beyond, then Foundry +1 -> D&D Beyond gets 1 (delta), not the whole stack', async () => {
+  const pc = game.actors.get('pc1');
+  const p = await pc.createItem(potion(2));
+  await settle();
+  ddb().inventory.length = 0; // player used both on the D&D Beyond sheet
+  await p.update({ system: { quantity: 3 } });
+  await settle();
+  assert.deepEqual(ddb().inventory.map((r) => [r.name, r.quantity]), [['Potion of Healing', 1]]);
+});
+
+test('a player hands 10 DDB-imported items to another player at once -> synced, not taken for an import', async () => {
+  const a = game.actors.get('pc1');
+  const b = game.actors.get('pc2');
+  const made = [];
+  for (let i = 0; i < 10; i++) {
+    ddb(111).inventory.push({ id: 7000 + i, definitionId: 2, definitionTypeId: 1439493548, name: 'Potion of Healing', quantity: 1, entityTypeId: 1439493548 });
+    made.push(await a.createItem({ name: `Potion of Healing`, type: 'consumable', system: { quantity: 1 }, flags: { ddbimporter: { id: 7000 + i, definitionId: 2, definitionEntityTypeId: 1439493548 } } }, { [MODULE_ID]: { skip: true } }));
+  }
+  for (const it of made) await b.createItem(it.toObject());
+  for (const it of made) await it.delete();
+  await settle();
+  assert.equal(ddb(222).inventory.length, 10, 'receiver has them');
+  assert.equal(ddb(111).inventory.length, 0, 'giver lost them');
+});
+
+test('a DDB Importer re-import (ids are this character\'s own rows) is still not sent back', async () => {
+  const a = game.actors.get('pc1');
+  for (let i = 0; i < 10; i++) ddb(111).inventory.push({ id: 8000 + i, definitionId: 2, definitionTypeId: 1439493548, name: 'Potion of Healing', quantity: 1, entityTypeId: 1439493548 });
+  for (let i = 0; i < 10; i++) await a.createItem({ name: 'Potion of Healing', type: 'consumable', system: { quantity: 1 }, flags: { ddbimporter: { id: 8000 + i, definitionId: 2, definitionEntityTypeId: 1439493548 } } });
+  await settle();
+  assert.equal(ddb(111).inventory.length, 10, 'no duplicates added');
+  assert.deepEqual(writes(), []);
+  for (const it of [...a.items]) await it.delete(); // the importer removing them again
+  await settle();
+  assert.equal(ddb(111).inventory.length, 10, 'an import\'s deletes never empty the D&D Beyond inventory');
 });
