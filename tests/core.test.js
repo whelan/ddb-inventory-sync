@@ -34,8 +34,32 @@ test('normalizeName folds case, accents, apostrophes and punctuation', () => {
 });
 
 test('nameVariants tries without parentheses and both +N orders', () => {
-  assert.deepEqual(nameVariants('Longsword +1'), ['longsword +1', '+1 longsword']);
+  assert.deepEqual(nameVariants('Longsword +1').slice(0, 2), ['longsword +1', '+1 longsword'], 'as written first, then the +N order');
   assert.ok(nameVariants('Rope, Hempen (50 feet)').includes('rope hempen'));
+});
+
+test('matchDefinition: D&D Beyond\'s "Noun, Adjective" order and plural names (seen live on Bildrath\'s stock)', () => {
+  const index = buildIndex([
+    { id: 15, entityTypeId: 1, name: 'Crossbow, Light' },
+    { id: 38, entityTypeId: 2, name: 'Clothes, Common', isLegacy: true },
+    { id: 62, entityTypeId: 2, name: 'Mirror, Steel', isLegacy: true },
+    { id: 3, entityTypeId: 1, name: 'Crossbow Bolts', isLegacy: true },
+    { id: 500, entityTypeId: 2, name: 'Light Hammer' }
+  ]);
+  const id = (name) => matchDefinition({ name }, index, MODULE_ID)?.id ?? null;
+  assert.equal(id('Light Crossbow'), 15);
+  assert.equal(id('Common Clothes'), 38);
+  assert.equal(id('Steel Mirror'), 62);
+  assert.equal(id('Crossbow Bolt'), 3);
+  assert.equal(id('Light Hammer'), 500, 'the name as written still wins');
+  assert.equal(id('Bag of Holding'), null);
+});
+
+test('matchDefinition by name carries how D&D Beyond stacks the item', () => {
+  const index = buildIndex([{ id: 437, entityTypeId: 2, name: 'Torch', stackable: true, bundleSize: 1 }]);
+  const m = matchDefinition({ name: 'Torch' }, index, MODULE_ID);
+  assert.equal(m.stackable, true);
+  assert.equal(m.bundleSize, 1);
 });
 
 test('buildIndex: homebrew > current > legacy for a shared name', () => {
@@ -321,6 +345,30 @@ test('engine add: no row id in the answer -> found by reading, newest unclaimed 
   })(engine.client.call);
   await engine.run(addOp());
   assert.equal(store.get('i1'), 5000);
+});
+
+test('engine add: D&D Beyond capped a stackable add (Torch 13 -> 10) -> the quantity is set after the add', async () => {
+  const { engine, ddb, calls } = fakeDeps({ responses: {} });
+  engine.client.call = ((orig) => async (cid, op, payload) => {
+    if (op === 'add') payload = { ...payload, equipment: [{ ...payload.equipment[0], quantity: Math.min(10, payload.equipment[0].quantity) }] };
+    return orig(cid, op, payload);
+  })(engine.client.call);
+  const op = planCreate({ ...rope, name: 'Torch', system: { quantity: 13 } }, CHAR, { definition: { id: 437, entityTypeId: 2, stackable: true, bundleSize: 1 } }).op;
+  await engine.run(op);
+  assert.equal(ddb.rows[0].quantity, 13);
+  assert.deepEqual(calls.filter((c) => c.op === 'quantity').map((c) => c.payload), [{ id: ddb.rows[0].id, quantity: 13 }]);
+});
+
+test('engine add: no quantity fix-up for a non-stackable or bundled item, or without stacking info', async () => {
+  for (const definition of [{ id: 1, entityTypeId: 1, stackable: false, bundleSize: 1 }, { id: 406, entityTypeId: 2, stackable: true, bundleSize: 1000 }, { id: 3, entityTypeId: 20 }]) {
+    const { engine, calls } = fakeDeps({ verify: false });
+    engine.client.call = ((orig) => async (cid, op, payload) => {
+      if (op === 'add') payload = { ...payload, equipment: [{ ...payload.equipment[0], quantity: 1 }] };
+      return orig(cid, op, payload);
+    })(engine.client.call);
+    await engine.run(planCreate({ ...rope, system: { quantity: 3 } }, CHAR, { definition }).op);
+    assert.equal(calls.filter((c) => c.op === 'quantity').length, 0, JSON.stringify(definition));
+  }
 });
 
 test('engine add to the party: campaign container; custom items carry partyId; no reads', async () => {

@@ -17,7 +17,11 @@ export function normalizeName(name) {
     .trim();
 }
 
-/** Name variants tried in order: as written, without a trailing "(...)", "+1 X" ⇄ "X, +1". */
+/**
+ * Name variants tried in order: as written, without a trailing "(...)", "+1 X" ⇄ "X, +1",
+ * then D&D Beyond's catalog forms: "Light Crossbow" → "Crossbow, Light" (last word first)
+ * and the plural ("Crossbow Bolt" → "Crossbow Bolts").
+ */
 export function nameVariants(name) {
   const base = normalizeName(name);
   const out = new Set([base]);
@@ -27,6 +31,12 @@ export function nameVariants(name) {
   if (lead) out.add(`${lead[2]} +${lead[1]}`);
   const trail = base.match(/^(.+) \+(\d)$/);
   if (trail) out.add(`+${trail[2]} ${trail[1]}`);
+  const plain = [...out];
+  for (const v of plain) {
+    const words = v.split(' ');
+    if (words.length >= 2) out.add([words.at(-1), ...words.slice(0, -1)].join(' '));
+  }
+  for (const v of plain) if (!v.endsWith('s')) out.add(`${v}s`);
   return [...out].filter(Boolean);
 }
 
@@ -44,7 +54,15 @@ export function buildIndex(definitions) {
     const d = def?.definition ?? def; // tolerate wrapped rows
     if (!d || !Number.isInteger(d.id) || !Number.isInteger(d.entityTypeId) || !d.name) continue;
     const key = normalizeName(d.name);
-    const entry = { id: d.id, entityTypeId: d.entityTypeId, name: d.name, isHomebrew: !!d.isHomebrew, isLegacy: !!d.isLegacy };
+    const entry = {
+      id: d.id,
+      entityTypeId: d.entityTypeId,
+      name: d.name,
+      isHomebrew: !!d.isHomebrew,
+      isLegacy: !!d.isLegacy,
+      stackable: typeof d.stackable === 'boolean' ? d.stackable : null,
+      bundleSize: Number.isInteger(d.bundleSize) ? d.bundleSize : null
+    };
     const existing = index.get(key);
     if (!existing || rank(entry) > rank(existing)) index.set(key, entry);
   }
@@ -56,7 +74,7 @@ export function buildIndex(definitions) {
  * @param {{name:string, flags?:object}} item  plain data (item.toObject() or a test double)
  * @param {Map} index  from buildIndex
  * @param {string} moduleId
- * @returns {{id:number, entityTypeId:number, source:'flag'|'ddbimporter'|'name'} | null}
+ * @returns {{id:number, entityTypeId:number, stackable?:boolean|null, bundleSize?:number|null, source:'flag'|'ddbimporter'|'name'} | null}
  */
 export function matchDefinition(item, index, moduleId) {
   const own = item?.flags?.[moduleId]?.definition;
@@ -70,7 +88,7 @@ export function matchDefinition(item, index, moduleId) {
   if (!index) return null;
   for (const variant of nameVariants(item?.name)) {
     const hit = index.get(variant);
-    if (hit) return { id: hit.id, entityTypeId: hit.entityTypeId, source: 'name' };
+    if (hit) return { id: hit.id, entityTypeId: hit.entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, source: 'name' };
   }
   return null;
 }

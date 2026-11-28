@@ -196,6 +196,25 @@ export class SyncEngine {
     await this._add({ ...add, itemId: op.itemId });
   }
 
+  /**
+   * D&D Beyond can store less than an add asked for (seen live: Torch 13 → 10),
+   * but takes the full number through the quantity call. Only for one stackable
+   * row of single units; a bundle (Ball Bearings, 1000 per bag) or a
+   * non-stackable item (one row per copy) counts differently.
+   */
+  async _fixAddedQuantity(op, row) {
+    const d = op.definition;
+    if (!d || d.stackable !== true || (d.bundleSize ?? 1) !== 1 || !this._readsCharacter(op)) return;
+    let quantity = Number.isInteger(row.quantity) ? row.quantity : null;
+    if (quantity === null || quantity !== op.quantity) {
+      const now = (await this._read(op)).inventory.find((r) => r.id === row.id);
+      quantity = now?.quantity ?? null;
+    }
+    if (quantity === null || quantity === op.quantity) return;
+    await this._call(op, 'quantity', { id: row.id, quantity: op.quantity });
+    this.log('info', `${op.name}: D&D Beyond stored ${quantity}, set to ${op.quantity}`, op);
+  }
+
   async _add(op) {
     let json;
     const container = this._container(op);
@@ -230,6 +249,7 @@ export class SyncEngine {
       await this.ids.set(op.itemId, row.id);
       if (!op.definition) await this.ids.setCustom?.(op.itemId, customIdOfRow(row));
       this.log('info', `Added ${op.quantity}× ${op.name}${op.definition ? '' : ' (custom)'} → #${row.id}`, op);
+      await this._fixAddedQuantity(op, row);
       await this._verifyRow(op, row.id, { quantity: op.quantity });
     } else {
       // Drop any stored id too: it may be one copied from another actor's item

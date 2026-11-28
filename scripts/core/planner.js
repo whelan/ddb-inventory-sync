@@ -129,7 +129,13 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom' 
     container: target.container,
     quantity
   };
-  if (definition) return { op: { ...base, definition: { id: definition.id, entityTypeId: definition.entityTypeId } } };
+  if (definition) {
+    const def = { id: definition.id, entityTypeId: definition.entityTypeId };
+    // How D&D Beyond stacks it (from the catalog), so the engine can fix up a capped add.
+    if (typeof definition.stackable === 'boolean') def.stackable = definition.stackable;
+    if (Number.isInteger(definition.bundleSize)) def.bundleSize = definition.bundleSize;
+    return { op: { ...base, definition: def } };
+  }
   if (unmatched === 'skip') return { op: null, reason: `no D&D Beyond item named "${itemData.name}"`, unmatched: true };
   return {
     op: {
