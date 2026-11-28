@@ -27,6 +27,7 @@ What the module does in each situation, and the test that holds it there
 | Item update that also changes description, name, … | Not sent (D&D Beyond already has it); snapshot updated | glue *an import updating many fields* |
 | Actor update with coins **and** other data | Not sent | glue *an import updating many fields* |
 | Loot pile take of many plain items | Sent — only bursts of mostly imported items trip the guard | glue *a loot pile take* |
+| Loot of items DDB Importer put in a compendium (`ddbimporter.id` 0) | Sent — only a real character row id (> 0) counts as an import | core *looksLikeImport* |
 
 ## Items
 
@@ -46,7 +47,14 @@ What the module does in each situation, and the test that holds it there
 | Quantity set to 0 | Removal | core *planUpdate* |
 | Equip / attune | Sent for characters, skipped when D&D Beyond already agrees, not for the party | core *engine equipped*, glue *equip and attune* |
 | Item inside a Foundry container | Added to the character's root on D&D Beyond (container moves are not synced) | (known limit) |
-| Party inventory rows | Cannot be read through a character, so only rows this module added are changed or removed | core *engine remove on the party* |
+| Party inventory | Read with the proxy's `partyRead` (the sheet's `party/inventory/{campaignId}`), so it is linked, verified and in delta mode like a character | core *engine add to the party*, glue *readParty* |
+| Name in a different form on D&D Beyond | Also tried: "Light Crossbow" → "Crossbow, Light", plural, "Potion of Greater Healing" → "Potion of Healing (Greater)" | core *matchDefinition: D&D Beyond's…* |
+| Non-stackable stack (3 Daggers) | One D&D Beyond row per copy; the item keeps all row ids (flag `stack`), quantity changes add or remove rows, removal removes all; adds go in batches of 10. A row D&D Beyond stacks anyway (Piton ×4) is a plain stack | core *non-stackable…*, glue *buying 3 daggers* |
+| Add of a stackable item | D&D Beyond's add counts bundles and keeps at most 10 (Torch 13 → 10, Bolts 40 → 200); the quantity is set right after | core *capped a stackable add* |
+| Bundle item (Ball Bearings, Bolts) | D&D Beyond counts units; a Foundry item priced per bundle counts bags and is multiplied, one priced per piece is not | core *unitFactor*, *bundle counted in bags* |
+| Item matched by a flag | Still gets stacking info from the catalog (keyed `entityTypeId:id`, ids repeat across types) | core *matchDefinition by flag…* |
+| Unidentified item (dnd5e) | Custom item under the unidentified name and description, no price, never the DDB Importer definition; identify (or hide again) replaces it | core *planCreate: an unidentified item*, glue *an unidentified magic item* |
+| Existing items linked before this version | `api.link` gives them their rows and bundle factor and clears a wrong one | glue *link: a non-stackable stack…* |
 
 ## Quantities and coins (delta vs absolute)
 
@@ -60,7 +68,7 @@ and applies the Foundry change to what D&D Beyond holds.
 | Delta would go below 0 | Clamped at 0 (row removed for items) | — | core *engine currency*, *delta to 0* |
 | Foundry stack of 2 removed, D&D Beyond has 5 | 3 stay on D&D Beyond | Row removed | core *engine remove: only the stack that left* |
 | Previous value unknown (actor mapped mid-session) | Falls back to absolute for that change | — | core *planUpdate …unknown previous* |
-| Party coins | Always absolute (party purse cannot be read) | Absolute | core *engine currency …party is absolute* |
+| Party coins | Delta on what the party holds on D&D Beyond (read with `partyRead`): gold a player moved there is kept | Absolute | core *engine currency … the party too* |
 | Several quick changes | Folded into one write, deltas summed | Latest value | core *coalesce and merge*, glue *several quick coin changes* |
 | Coins sent | Always all five coins, never a partial purse | | core *planCurrency* |
 
