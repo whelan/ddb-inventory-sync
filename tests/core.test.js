@@ -321,6 +321,30 @@ test('SyncQueue: a change never jumps over a waiting removal of the same item (u
   assert.deepEqual(ran, ['block', 'quantity2', 'remove2', 'quantity1']);
 });
 
+test('SyncQueue: snapshot for a reload; restore replays waiting ops, keeps an interrupted one for retry', async () => {
+  const changes = [];
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const q = new SyncQueue(async (op) => { if (op.kind === 'block') await gate; }, { coalesceKey, merge: mergeOps, onChange: () => changes.push(1) });
+  q.push({ kind: 'block', characterId: 1 });
+  q.push({ kind: 'quantity', itemId: 'a', characterId: 1, quantity: 2, delta: 1 });
+  const snap = JSON.parse(JSON.stringify(q.snapshot()));
+  assert.deepEqual(snap.running.map((o) => o.kind), ['block']);
+  assert.deepEqual(snap.pending.map((o) => o.kind), ['quantity']);
+  assert.ok(changes.length >= 2, 'every change is reported');
+  release();
+  await q.idle();
+  assert.deepEqual(q.snapshot(), { running: [], pending: [], failed: [] });
+
+  const ran = [];
+  const q2 = new SyncQueue(async (op) => ran.push(op.kind), {});
+  const n = q2.restore(snap);
+  await q2.idle();
+  assert.deepEqual(ran, ['quantity'], 'waiting ops run');
+  assert.equal(n.replayed, 1);
+  assert.deepEqual(q2.failed.map((f) => [f.op.kind, /reload/.test(f.error)]), [['block', true]], 'the op that was running is kept, not re-sent');
+});
+
 test('SyncQueue: failures are kept and can be retried', async () => {
   let failing = true;
   const seen = [];

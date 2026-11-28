@@ -547,3 +547,29 @@ test('two tabs of the same GM: only the one holding the sender lease sends', asy
   await settle();
   assert.deepEqual(ddb().inventory.map((r) => r.name), ['Dagger']);
 });
+
+test('the queue survives a page reload: kept in localStorage, a removal keeps its row id', async () => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  try {
+    const pc = game.actors.get('pc1');
+    const p = await pc.createItem(potion(2));
+    await settle();
+    const row = ddb().inventory[0].id;
+    mock.state.failures.push({ status: 400, count: 1, op: 'remove' });
+    await p.delete();
+    await settle();
+    const saved = JSON.parse([...store.values()][0]);
+    assert.equal(saved.failed.length, 1, 'the failed removal is stored');
+    assert.equal(saved.failed[0].op.snapshot.ddbId, row, 'with the row it must remove');
+    // "reload": a fresh runtime has no memory of the deleted item and an empty queue
+    api._forgetForTest(p.uuid);
+    api._clearQueueForTest();
+    assert.deepEqual(api.restoreQueue(), { replayed: 0, interrupted: 0, failed: 1 });
+    api.retryFailed();
+    await settle();
+    assert.deepEqual(ddb().inventory, [], 'the stored row id was removed, nothing linked by name');
+  } finally {
+    delete globalThis.localStorage;
+  }
+});

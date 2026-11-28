@@ -230,9 +230,38 @@ const engine = new SyncEngine({
   mode: () => setting('currencyMode'),
   verify: () => setting('verifyWrites')
 });
+// --- The queue survives a page reload (this browser): localStorage, one key per world ---
+const queueKey = () => `${MODULE_ID}.queue.${game.world?.id ?? 'world'}`;
+function saveQueue() {
+  if (!isSender()) return; // another tab of this GM owns the stored queue
+  try {
+    const snap = queue.snapshot();
+    if (!snap.running.length && !snap.pending.length && !snap.failed.length) globalThis.localStorage?.removeItem(queueKey());
+    else globalThis.localStorage?.setItem(queueKey(), JSON.stringify(snap));
+  } catch {
+    /* private window, storage full: best effort */
+  }
+}
+function loadQueue() {
+  try {
+    return JSON.parse(globalThis.localStorage?.getItem(queueKey()) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+/** Give the ops a reload left behind their item memory back (a deleted item is gone from Foundry). */
+function seedMemory(op) {
+  const s = op?.snapshot;
+  if (!s || !op.itemId) return;
+  if (!memory.has(op.itemId)) memory.set(op.itemId, s.ddbId ? { ddbId: s.ddbId } : null);
+  if (!customMemory.has(op.itemId)) customMemory.set(op.itemId, s.customId ?? null);
+  if (!stackMemory.has(op.itemId)) stackMemory.set(op.itemId, s.stack ?? null);
+}
+
 const queue = new SyncQueue((op) => engine.run(op), {
   coalesceKey,
   merge: mergeOps,
+  onChange: () => saveQueue(),
   onError(op, err) {
     log('error', `${op.kind} ${op.name ?? ''} failed: ${err.message}`, op);
     if (setting('notifyFailures')) {
@@ -375,6 +404,8 @@ function registerHooks() {
     }
     if (!customMemory.has(item.uuid)) customMemory.set(item.uuid, item.getFlag?.(MODULE_ID, 'ddbCustomId') || null);
     if (!stackMemory.has(item.uuid)) stackMemory.set(item.uuid, stackFlag(item));
+    // What the removal needs, kept with the op so it survives a reload.
+    op.snapshot = { ddbId: memory.get(item.uuid)?.ddbId ?? null, customId: customMemory.get(item.uuid) ?? null, stack: stackMemory.get(item.uuid) ?? null };
     const data = item.toObject(false);
     batch('delete', item.parent, data, () => queue.push({ ...op, itemId: item.uuid }));
   });
@@ -508,6 +539,33 @@ const api = {
         .map((d) => ({ id: d.id, entityTypeId: d.entityTypeId, name: d.name, isLegacy: !!d.isLegacy, isHomebrew: !!d.isHomebrew, stackable: d.stackable ?? null, bundleSize: d.bundleSize ?? null, cost: d.cost ?? null, type: d.filterType ?? d.type ?? null }));
     }
     return out;
+  },
+
+  /** Put back what a page reload left in this browser's stored queue (done at start and on taking over the lease). */
+  restoreQueue({ onlyFailed = false } = {}) {
+    const snap = loadQueue();
+    if (!snap) return { replayed: 0, interrupted: 0, failed: 0 };
+    // After a hot reload the old runtime drains its own waiting ops; only the failed list moves over.
+    if (onlyFailed) Object.assign(snap, { running: [], pending: [] });
+    for (const op of [...(snap.running ?? []), ...(snap.pending ?? []), ...(snap.failed ?? []).map((f) => f.op)]) seedMemory(op);
+    if (!enabled()) {
+      // Not sending now (disabled, dry run off-tab, paused): nothing is lost, it all waits for retryFailed.
+      snap.failed = [...(snap.failed ?? []), ...(snap.pending ?? []).map((op) => ({ op, error: 'waiting from before a reload', at: new Date().toISOString() }))];
+      snap.pending = [];
+    }
+    const r = queue.restore(snap);
+    if (r.replayed || r.interrupted || snap.failed?.length) log('info', `Restored the sync queue from before a reload: ${r.replayed} to send, ${r.interrupted} interrupted, ${(snap.failed ?? []).length} failed`);
+    return { ...r, failed: (snap.failed ?? []).length };
+  },
+
+  /** Test hooks: what a page reload loses. */
+  _forgetForTest(uuid) {
+    memory.delete(uuid);
+    customMemory.delete(uuid);
+    stackMemory.delete(uuid);
+  },
+  _clearQueueForTest() {
+    queue.failed.splice(0);
   },
 
   /** Which tab of this GM sends: { session, holds, lease }. */
@@ -771,8 +829,17 @@ export async function start({ menus = {}, reloaded = false } = {}) {
   for (const actor of game.actors) snapshotActor(actor);
   registerHooks();
   if (canLease() && isActiveGM()) await lease.tick().catch(() => {});
-  const leaseTimer = setInterval(() => {
-    if (canLease() && isActiveGM()) lease.tick().catch(() => {});
+  let wasSender = isActiveGM() && isSender();
+  if (wasSender) api.restoreQueue({ onlyFailed: reloaded });
+  const leaseTimer = setInterval(async () => {
+    if (!canLease() || !isActiveGM()) return;
+    await lease.tick().catch(() => {});
+    const now = isSender();
+    if (now && !wasSender) {
+      log('info', 'This tab took over sending (the other tab closed or stopped answering)');
+      api.restoreQueue();
+    }
+    wasSender = now;
   }, 30000);
   leaseTimer.unref?.(); // Node (tests) must be able to exit
   const releaseLease = () => lease.release().catch(() => {});
