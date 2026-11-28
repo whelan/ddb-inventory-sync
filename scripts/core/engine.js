@@ -474,6 +474,17 @@ export class SyncEngine {
     return this._verifyRow(op, row.id, null);
   }
 
+  /**
+   * What D&D Beyond should show changed (an unidentified item was identified,
+   * or hidden again): remove the row it has, then add the item as it is now.
+   */
+  async _replace(op) {
+    await this._remove({ ...op, kind: 'remove', quantity: null });
+    if (this.dryRun()) return;
+    this.log('info', `${op.name}: replaced on D&D Beyond`, op);
+    return this._planAdd(op);
+  }
+
   async _flag(op, proxyOp, field) {
     const { row } = await this._resolveRow(op);
     if (!row) {

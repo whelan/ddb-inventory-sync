@@ -15,6 +15,7 @@ import {
   planDelete,
   planUpdate,
   priceInGp,
+  refOf,
   unitFactor
 } from '../scripts/core/planner.js';
 import { SyncQueue } from '../scripts/core/queue.js';
@@ -120,6 +121,28 @@ test('planCreate: definition -> add; unmatched -> custom or skip; quantity 0 and
   assert.equal(planCreate({ ...rope, system: { quantity: 0 } }, CHAR, { definition: { id: 3, entityTypeId: 20 } }).op, null);
   assert.equal(planCreate({ _id: 's', name: 'Fireball', type: 'spell' }, CHAR, { definition: null }).op, null);
   assert.equal(planCreate(rope, null, { definition: null }).op, null);
+});
+
+test('planCreate: an unidentified item goes as a custom item under its unidentified name, never its real definition', () => {
+  const cane = {
+    _id: 'u1', name: 'Unidentified Rapier', type: 'weapon',
+    system: { quantity: 1, identified: false, unidentified: { name: 'Unidentified Rapier', description: 'Rapier' }, description: { value: '<p>Secret</p>' }, price: { value: 500, denomination: 'gp' } },
+    flags: { ddbimporter: { definitionId: 5849109, definitionEntityTypeId: 112130694 } }
+  };
+  const { op } = planCreate(cane, CHAR, { definition: { id: 5849109, entityTypeId: 112130694 } });
+  assert.equal(op.definition, undefined);
+  assert.equal(op.custom.name, 'Unidentified Rapier');
+  assert.equal(op.custom.description, 'Rapier');
+  assert.equal(op.custom.cost, null, 'the price would give it away');
+  assert.equal(refOf(cane, MODULE_ID).definitionId, null);
+  assert.equal(planCreate(cane, CHAR, { definition: null, unmatched: 'skip' }).op.custom.name, 'Unidentified Rapier', 'sent even when unmatched items are skipped');
+});
+
+test('planUpdate: identifying an item (or hiding it again) replaces it on D&D Beyond; not taken for an import', () => {
+  const data = { _id: 'u1', name: 'Raven Skull Cane', type: 'weapon', system: { quantity: 1, identified: true } };
+  const changes = { system: { identified: true } };
+  assert.equal(isForeignItemUpdate(changes), false);
+  assert.deepEqual(planUpdate(data, changes, CHAR, { moduleId: MODULE_ID }).map((o) => o.kind), ['replace']);
 });
 
 test('planUpdate: quantity with delta, 0 removes, unchanged is nothing, equipped only for characters', () => {

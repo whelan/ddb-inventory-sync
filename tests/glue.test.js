@@ -377,6 +377,22 @@ test('buying 3 daggers makes 3 rows on D&D Beyond; deleting the stack removes al
   assert.equal(ddb().inventory.filter((r) => r.name === 'Dagger').length, 0);
 });
 
+test('an unidentified magic item is a custom item on D&D Beyond until identified, then the real item', async () => {
+  const pc = game.actors.get('pc1');
+  const cane = await pc.createItem({
+    name: 'Raven Skull Cane', type: 'weapon', // dnd5e keeps the real name; the sheet shows the unidentified one
+    system: { quantity: 1, identified: false, unidentified: { name: 'Unidentified Rapier', description: 'Rapier' } },
+    flags: { ddbimporter: { definitionId: 4, definitionEntityTypeId: 1782728300 } } // the real item underneath (Dagger in the mock)
+  });
+  await settle();
+  assert.deepEqual(ddb().inventory.map((r) => [r.name, r.custom]), [['Unidentified Rapier', true]], 'the secret stays secret');
+  await cane.update({ system: { identified: true } }); // what dnd5e's Identify does
+  await settle();
+  assert.deepEqual(ddb().inventory.map((r) => [r.name, r.custom]), [['Dagger', false]]);
+  assert.deepEqual(ddb().customItems, [], 'the custom item is deleted, not just its row');
+  assert.deepEqual(api.failed, []);
+});
+
 test('diagnose reports no failures against the mock', async () => {
   const report = await api.diagnose();
   const fails = report.filter((r) => r.status === 'fail');

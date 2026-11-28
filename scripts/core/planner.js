@@ -48,7 +48,7 @@ export function changedPaths(changes, prefix = '') {
 }
 
 const BOOKKEEPING = /^(_id|_stats(\.|$)|flags(\.|$)|sort$|ownership(\.|$))/;
-const ITEM_FIELDS = /^system\.(quantity|equipped|attuned|container)$/;
+const ITEM_FIELDS = /^system\.(quantity|equipped|attuned|container|identified)$/;
 const CURRENCY_FIELDS = /^system\.currency(\.|$)/;
 
 /**
@@ -74,12 +74,22 @@ export function quantityOf(itemData) {
   return Number.isFinite(q) && q > 0 ? q : 0;
 }
 
+/** An unidentified magic item (dnd5e): D&D Beyond must not learn what it really is. */
+export function isUnidentified(itemData) {
+  return itemData?.system?.identified === false;
+}
+
 /** What identifies the item on D&D Beyond when no row id is stored. */
 export function refOf(itemData, moduleId) {
+  if (isUnidentified(itemData)) return { definitionId: null, name: unidentifiedName(itemData) };
   return {
     definitionId: itemData?.flags?.[moduleId]?.definition?.id ?? itemData?.flags?.ddbimporter?.definitionId ?? null,
     name: itemData?.name ?? ''
   };
+}
+
+function unidentifiedName(itemData) {
+  return String(itemData?.system?.unidentified?.name || itemData?.name || 'Unidentified item');
 }
 
 /** Plain-text description for a custom item, trimmed to what D&D Beyond accepts. */
@@ -145,6 +155,23 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom' 
     container: target.container,
     quantity
   };
+  if (isUnidentified(itemData)) {
+    // Never the real definition (a DDB Importer flag would put the true item on the player's sheet),
+    // and no price: a custom item under the name and description the players see.
+    const name = unidentifiedName(itemData);
+    return {
+      op: {
+        ...base,
+        name,
+        custom: {
+          name: name.slice(0, 256),
+          description: plainDescription(itemData.system?.unidentified?.description),
+          cost: null,
+          weight: weightOf(itemData)
+        }
+      }
+    };
+  }
   if (definition) {
     const def = { id: definition.id, entityTypeId: definition.entityTypeId };
     // How D&D Beyond stacks it (from the catalog), so the engine can fix up a capped add.
@@ -177,6 +204,10 @@ export function planUpdate(itemData, changes, target, { syncEquipped = true, pre
   if (!target || !isPhysical(itemData)) return [];
   const ops = [];
   const ref = { itemId: itemData._id, name: itemData.name, characterId: target.characterId, scope: target.kind, container: target.container, ref: refOf(itemData, moduleId) };
+  if (has(changes, 'system.identified')) {
+    // Identified (or hidden again): what D&D Beyond shows changes, so the row is replaced.
+    return [{ kind: 'replace', ...ref, quantity: quantityOf(itemData) }];
+  }
   if (has(changes, 'system.quantity')) {
     const quantity = Math.max(0, Math.floor(Number(get(changes, 'system.quantity'))));
     if (Number.isFinite(quantity) && quantity !== previousQuantity) {
