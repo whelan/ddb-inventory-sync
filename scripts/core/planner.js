@@ -267,6 +267,51 @@ export function foldElectrum(coins) {
   return { ...coins, sp: (coins.sp ?? 0) + 5 * (coins.ep ?? 0), ep: 0 };
 }
 
+const COIN_CP = { cp: 1, sp: 10, ep: 50, gp: 100, pp: 1000 };
+
+/**
+ * Apply a coin delta to what D&D Beyond holds, making change the way a shopkeeper would: a
+ * payment in a coin D&D Beyond has too few of breaks the next bigger coin it has (one gp into
+ * 10 sp, one sp into 10 cp; an ep it holds into 5 sp). Change is never given in ep. If the
+ * purse cannot cover the payment at all, it ends empty and `short` says how much (in cp) was missing.
+ * @param {object} now    coins on D&D Beyond
+ * @param {object} delta  the change in Foundry, per coin
+ * @returns {{coins: object, short: number}}
+ */
+export function applyCoinDelta(now, delta) {
+  const c = {};
+  for (const coin of COINS) c[coin] = (Math.floor(Number(now?.[coin]) || 0)) + (Number(delta?.[coin]) || 0);
+  const chain = ['cp', 'sp', 'gp', 'pp']; // how change is given
+  // Break one coin of `from` down to the next lower coin of the chain (ep breaks into silver).
+  const breakOne = (from) => {
+    c[from] -= 1;
+    if (from === 'ep') { c.sp += 5; return 'sp'; }
+    const lower = chain[chain.indexOf(from) - 1];
+    c[lower] += COIN_CP[from] / COIN_CP[lower];
+    return lower;
+  };
+  const order = ['cp', 'sp', 'ep', 'gp', 'pp'];
+  for (const coin of order) {
+    while (c[coin] < 0) {
+      const source = order.slice(order.indexOf(coin) + 1).find((k) => c[k] > 0);
+      if (!source) break;
+      // Walk the broken coin down until it reaches the one being paid in.
+      let at = breakOne(source);
+      while (COIN_CP[at] > COIN_CP[coin]) at = breakOne(at);
+    }
+  }
+  if (COINS.some((k) => c[k] < 0)) {
+    const total = COINS.reduce((sum, k) => sum + c[k] * COIN_CP[k], 0);
+    const coins = Object.fromEntries(COINS.map((k) => [k, 0]));
+    if (total < 0) return { coins, short: -total };
+    // Paid from smaller coins: what is left, in the fewest gp, sp and cp.
+    let rest = total;
+    for (const k of ['gp', 'sp', 'cp']) { coins[k] = Math.floor(rest / COIN_CP[k]); rest -= coins[k] * COIN_CP[k]; }
+    return { coins, short: 0 };
+  }
+  return { coins: c, short: 0 };
+}
+
 /**
  * A synced actor's coins changed.
  * @param {object} currency  actor.system.currency after the update

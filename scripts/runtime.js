@@ -588,6 +588,24 @@ const api = {
     return out;
   },
 
+  /**
+   * The definition the sync itself would pick for each name (same variants, aliases and ranking),
+   * or null. Read-only. Use it to pin an item that carries another name, e.g. a Danish shop name:
+   * flags['ddb-inventory-sync'].definition = { id, entityTypeId }.
+   */
+  async matchNames(characterId, names = []) {
+    const id = Number(characterId);
+    if (!game.actors.filter((a) => targetFor(a)?.characterId === id).length) throw new Error(`${characterId} is not a mapped character`);
+    const defs = await client.items(id, partyConfig().campaignId);
+    const index = buildIndex(defs);
+    const out = {};
+    for (const name of names) {
+      const hit = matchDefinition({ name }, index, MODULE_ID);
+      out[name] = hit ? { id: hit.id, entityTypeId: hit.entityTypeId, name: index.byKey.get(`${hit.entityTypeId}:${hit.id}`)?.name ?? null } : null;
+    }
+    return out;
+  },
+
   /** Put back what a page reload left in this browser's stored queue (done at start and on taking over the lease). */
   restoreQueue({ onlyFailed = false } = {}) {
     const snap = loadQueue();

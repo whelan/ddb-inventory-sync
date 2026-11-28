@@ -1,6 +1,6 @@
 {
   "name": "ddb-inventory-sync",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Foundry VTT module: Item Piles / Foundry inventory -> D&D Beyond via ddb-proxy",

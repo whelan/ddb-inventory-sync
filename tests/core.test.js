@@ -11,6 +11,7 @@ import {
   mergeOps,
   plainDescription,
   planCreate,
+  applyCoinDelta,
   planCurrency,
   planDelete,
   planUpdate,
@@ -265,6 +266,15 @@ test('planCurrency: delta from the previous purse, nothing when nothing moved', 
   assert.equal(planCurrency({ gp: 5 }, { system: { currency: { gp: 5 } } }, CHAR, { gp: 5 }), null);
   assert.equal(planCurrency({ gp: 5 }, { system: { currency: { gp: 5 } } }, CHAR).delta, null);
   assert.equal(planCurrency({ gp: 1 }, { system: { attributes: {} } }, CHAR), null);
+});
+
+test('applyCoinDelta: a payment in a coin D&D Beyond has none of is made from bigger coins (Bildrath: 2 cp from a purse of gold)', () => {
+  assert.deepEqual(applyCoinDelta({ gp: 1026 }, { cp: -2 }), { coins: { cp: 8, sp: 9, ep: 0, gp: 1025, pp: 0 }, short: 0 });
+  assert.deepEqual(applyCoinDelta({ gp: 3, sp: 1 }, { sp: -4 }), { coins: { cp: 0, sp: 7, ep: 0, gp: 2, pp: 0 }, short: 0 });
+  assert.deepEqual(applyCoinDelta({ pp: 1 }, { gp: -3 }), { coins: { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }, short: 0 });
+  assert.deepEqual(applyCoinDelta({ gp: 5, cp: 3 }, { gp: 2, cp: -1 }), { coins: { cp: 2, sp: 0, ep: 0, gp: 7, pp: 0 }, short: 0 }, 'enough of the coin itself: no change made');
+  assert.deepEqual(applyCoinDelta({ ep: 1 }, { cp: -1 }, { electrum: true }), { coins: { cp: 9, sp: 4, ep: 0, gp: 0, pp: 0 }, short: 0 }, 'electrum breaks into 5 sp');
+  assert.deepEqual(applyCoinDelta({ sp: 1 }, { gp: -1 }), { coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, short: 90 }, 'not enough on D&D Beyond: empty, and how much was missing, in cp');
 });
 
 test('planCurrency without electrum: ep goes as 5 sp each (seen live: Item Piles gave change as 1 ep)', () => {

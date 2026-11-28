@@ -76,7 +76,10 @@ player's character, store that player's cookie in the GM browser (never in world
    homebrew therefore arrive as real items. D&D Beyond's own forms are tried too: "Leather
    Armor +1" → "Leather, +1", "Light Crossbow" → "Crossbow, Light", "Arrow +1" → "Arrows, +1",
    "Potion of Greater Healing" → "Potion of Healing (Greater)", plus a small alias table.
-   `api.findDefinitions(characterId, ['name'])` shows what the catalog has.
+   `api.findDefinitions(characterId, ['name'])` shows what the catalog has, and
+   `api.matchNames(characterId, ['Longsword'])` the one definition this step would pick. An item
+   that carries another name (a Danish shop name) syncs as the right item once that result is
+   pinned in `flags['ddb-inventory-sync'].definition`.
 4. Otherwise a **custom item** (name, description, cost, weight) — or skip, by setting.
 
 An **unidentified** item goes as a custom item under its unidentified name (no price, never its

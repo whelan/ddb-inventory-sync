@@ -89,6 +89,24 @@ test('findDefinitions: catalog lookup by name (with how D&D Beyond stacks it), n
   await assert.rejects(api.findDefinitions(424242, ['Dagger']), /not a mapped character/);
 });
 
+test('matchNames: the definition the sync itself would pick for each name, to pin items under another name, no writes', async () => {
+  const before = writes().length;
+  const r = await api.matchNames(111, ['Potion of Healing', 'Rations', 'No Such Thing']);
+  assert.deepEqual(r['Potion of Healing'], { id: 2, entityTypeId: 1439493548, name: 'Potion of Healing' }, 'current printing over legacy');
+  assert.equal(r['Rations'].name, 'Rations (1 day)', 'the same name variants as the sync');
+  assert.equal(r['No Such Thing'], null);
+  assert.equal(writes().length, before);
+  await assert.rejects(api.matchNames(424242, ['Dagger']), /not a mapped character/);
+});
+
+test('a pinned definition wins over the item name: a Danish shop name still adds the right item', async () => {
+  const pin = (await api.matchNames(111, ['Longsword']))['Longsword'];
+  const pc = game.actors.get('pc1');
+  await pc.createItem({ name: 'Langsvaerd (maerket "Aldwin")', type: 'weapon', system: { quantity: 1 }, flags: { [MODULE_ID]: { definition: { id: pin.id, entityTypeId: pin.entityTypeId } } } });
+  await settle();
+  assert.deepEqual(ddb().inventory.map((r) => [r.definitionId, r.quantity]), [[5, 1]], 'Longsword by its pinned definition');
+});
+
 test('readParty: the party inventory and purse on D&D Beyond, read-only', async () => {
   const stash = game.actors.get('party');
   await stash.createItem(potion(2));
@@ -210,6 +228,15 @@ test('coins: delta keeps gold spent on D&D Beyond; absolute mode overwrites', as
   await pc.update({ system: { currency: { gp: 6 } } });
   await settle();
   assert.equal(ddb().currencies.gp, 6);
+});
+
+test('coins: paying copper that only Foundry holds breaks a gold piece on D&D Beyond (delta mode)', async () => {
+  const pc = game.actors.get('pc1');
+  await pc.update({ system: { currency: { cp: 25 } } }, { [MODULE_ID]: { skip: true } }); // Foundry has copper, D&D Beyond has none
+  ddb().currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0 };
+  await pc.update({ system: { currency: { cp: 23 } } }); // bought a torch for 2 cp
+  await settle();
+  assert.deepEqual({ ...ddb().currencies }, { cp: 8, sp: 9, ep: 0, gp: 9, pp: 0 });
 });
 
 test('several quick coin changes fold into one write per lane', async () => {

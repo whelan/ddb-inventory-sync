@@ -77,6 +77,7 @@ and applies the Foundry change to what D&D Beyond holds.
 | Player used 1 of 2 potions on D&D Beyond, Foundry buys 1 (2→3) | D&D Beyond 2 | D&D Beyond 3 | glue *a player used a potion* |
 | Player spent gold on D&D Beyond, Foundry spends 3 gp | Both spends count | Foundry's purse wins | glue *coins: delta…* |
 | Delta would go below 0 | Clamped at 0 (row removed for items) | — | core *engine currency*, *delta to 0* |
+| A payment in a coin D&D Beyond has none of (2 cp out of a purse of gold, purses drifted apart) | Change is made: a gp breaks into 9 sp 10 cp, an ep into 5 sp; never change in ep. Only when the whole purse cannot cover it does it end empty, with a warning saying how much was short | — | core *applyCoinDelta*, glue *paying copper that only Foundry holds* |
 | Foundry stack of 2 removed, D&D Beyond has 5 | 3 stay on D&D Beyond | Row removed | core *engine remove: only the stack that left* |
 | Previous value unknown (actor mapped mid-session) | Falls back to absolute for that change | — | core *planUpdate …unknown previous* |
 | Party coins | Delta on what the party holds on D&D Beyond (read with `partyRead`): gold a player moved there is kept | Absolute | core *engine currency … the party too* |

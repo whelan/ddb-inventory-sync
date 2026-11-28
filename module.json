@@ -2,7 +2,7 @@
   "id": "ddb-inventory-sync",
   "title": "DDB Inventory Sync",
   "description": "Sends loot, merchant trades (Item Piles or any sheet) and coin changes on mapped actors to their D&D Beyond characters, and a party actor's items to the campaign's party inventory, through your own ddb-proxy.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "authors": [{ "name": "Lars (whelan)" }],
   "compatibility": { "minimum": "13", "verified": "14" },
   "esmodules": ["scripts/main.js"],
