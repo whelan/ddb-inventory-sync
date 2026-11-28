@@ -212,7 +212,14 @@ async function planAddFor(uuid) {
     const index = await definitionIndex(target.characterId).catch(() => null);
     if (index) definition = matchDefinition(itemData, index, MODULE_ID);
   }
-  const { op, reason, unmatched } = planCreate(itemData, target, { definition, unmatched: setting('unmatched'), syncEquipped: setting('syncEquipped') });
+  // For a bundle item: how many the compendium item it came from holds (pieces or bags?).
+  let sourceQuantity = null;
+  const sourceUuid = itemData._stats?.compendiumSource ?? itemData.flags?.core?.sourceId ?? null;
+  if ((definition?.bundleSize ?? 1) > 1 && sourceUuid && typeof fromUuid === 'function') {
+    const source = await fromUuid(sourceUuid).catch(() => null);
+    sourceQuantity = Number(source?.system?.quantity) || null;
+  }
+  const { op, reason, unmatched } = planCreate(itemData, target, { definition, unmatched: setting('unmatched'), syncEquipped: setting('syncEquipped'), sourceQuantity });
   if (!op) {
     log(unmatched ? 'warn' : 'debug', `${item.name}: ${reason}`);
     if (unmatched && setting('notifyFailures')) ui.notifications.warn(`D&D Beyond sync: ${reason} — not sent`);

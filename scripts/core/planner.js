@@ -119,16 +119,17 @@ export function priceInGp(price) {
  * Foundry item may count bags (dnd5e "Ball Bearings", 1 gp) or single pieces
  * (dnd5e "Crossbow Bolt", 0.05 gp). The price tells which: a Foundry price near
  * D&D Beyond's cost per bundle means Foundry counts bundles. Ammunition and stacks of a
- * bundle or more always count pieces. What stays ambiguous: a single piece of a bundle
- * item priced at the bundle's price (one 2024 iron spike bought for 1 gp) counts as a bag.
+ * bundle or more (now, or in the compendium item it came from) always count pieces.
  */
-export function unitFactor(itemData, definition) {
+export function unitFactor(itemData, definition, { sourceQuantity = null } = {}) {
   const bundle = definition?.bundleSize;
   if (!Number.isInteger(bundle) || bundle <= 1) return 1;
   // Ammunition counts pieces (2024 Arrows ×20 at 1 gp are 20 arrows), and so does a stack that
-  // already holds a bundle or more (2024 Spikes, Iron ×10).
+  // already holds a bundle or more (2024 Spikes, Iron ×10), or one whose compendium source does
+  // (a single spike bought from a merchant).
   if (itemData?.system?.type?.value === 'ammo') return 1;
   if (quantityOf(itemData) >= bundle) return 1;
+  if (Number.isFinite(sourceQuantity) && sourceQuantity >= bundle) return 1;
   const price = priceInGp(itemData?.system?.price);
   const cost = Number(definition?.cost);
   if (price === null || !Number.isFinite(cost) || cost <= 0) return 1;
@@ -147,7 +148,7 @@ function weightOf(itemData) {
  * @param {{definition: object|null, unmatched: 'custom'|'skip'}} match
  * @returns {{op: object|null, reason?: string}}
  */
-export function planCreate(itemData, target, { definition, unmatched = 'custom', syncEquipped = true }) {
+export function planCreate(itemData, target, { definition, unmatched = 'custom', syncEquipped = true, sourceQuantity = null }) {
   if (!target) return { op: null, reason: 'actor is not synced' };
   if (!isPhysical(itemData)) return { op: null, reason: `type "${itemData?.type}" is not inventory` };
   const quantity = quantityOf(itemData);
@@ -186,7 +187,7 @@ export function planCreate(itemData, target, { definition, unmatched = 'custom',
     // How D&D Beyond stacks it (from the catalog), so the engine can fix up a capped add.
     if (typeof definition.stackable === 'boolean') def.stackable = definition.stackable;
     if (Number.isInteger(definition.bundleSize)) def.bundleSize = definition.bundleSize;
-    const factor = unitFactor(itemData, definition);
+    const factor = unitFactor(itemData, definition, { sourceQuantity });
     if (factor !== 1) def.factor = factor;
     return { op: { ...base, definition: def } };
   }

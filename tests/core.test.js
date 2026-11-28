@@ -137,6 +137,11 @@ test('unitFactor: ammunition and full stacks count pieces (2024 Arrows ×20 at 1
   assert.equal(unitFactor({ type: 'loot', system: { quantity: 10, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 10, cost: 1 }), 1, '2024 Spikes, Iron ×10');
   assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 1000, cost: 1 }), 1000, '2024 Ball Bearings: one pouch');
   assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 20, cost: 1 }), 20, '2024 Caltrops: one bag');
+  // One 2024 iron spike bought from a merchant: its compendium source is a stack of 10, so Foundry counts spikes.
+  assert.equal(unitFactor({ type: 'loot', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 10, cost: 1 }, { sourceQuantity: 10 }), 1);
+  assert.equal(unitFactor({ type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { bundleSize: 1000, cost: 1 }, { sourceQuantity: 1 }), 1000, 'a pouch whose source is one pouch');
+  const op = planCreate({ _id: 's1', name: 'Spikes, Iron', type: 'loot', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, CHAR, { definition: { id: 9, entityTypeId: 2, stackable: true, bundleSize: 10, cost: 1 }, sourceQuantity: 10 }).op;
+  assert.equal(op.definition.factor, undefined);
 });
 
 test('matchDefinition by flag also gets how D&D Beyond stacks it from the catalog (seen live: Stake ×3 → 9)', () => {
