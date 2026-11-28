@@ -86,7 +86,7 @@ export function findRowFor(rows, ref, { isClaimed = () => false, quantity = null
  * definition, oldest first); a bundle item counted in bags gets its factor.
  * @param {Array<{uuid, quantity, data, ddbId}>} items  linked items (ddbId = their row)
  * @param {Array} rows  the character's inventory
- * @param {Map<number, object>} defs  definition id -> catalog definition
+ * @param {Map<string, object>} defs  `${entityTypeId}:${id}` -> catalog definition (ids repeat across types)
  * @param {(itemData, def) => number} factorOf
  * @param {Set<number>} claimed  rows owned by any item
  * @returns {Array<{uuid, stack}>}
@@ -96,9 +96,13 @@ export function linkStacks(items, rows, defs, factorOf, claimed = new Set()) {
   const out = [];
   for (const item of items) {
     const row = rows.find((r) => r.id === item.ddbId);
-    const def = row && defs.get(row.definitionId);
-    if (!def) continue;
-    if (def.stackable === false) {
+    const def = row && defs.get(`${row.definitionTypeId}:${row.definitionId}`);
+    if (!def) {
+      out.push({ uuid: item.uuid, stack: null });
+      continue;
+    }
+    // A row holding more than one is a stack, whatever the catalog says.
+    if (def.stackable === false && !(row.quantity > 1)) {
       const mine = [row.id];
       taken.add(row.id);
       for (const r of [...rows].sort((a, b) => a.id - b.id)) {
@@ -111,7 +115,7 @@ export function linkStacks(items, rows, defs, factorOf, claimed = new Set()) {
       out.push({ uuid: item.uuid, stack: { rows: mine, definition: { id: def.id, entityTypeId: def.entityTypeId } } });
     } else {
       const factor = factorOf(item.data, def);
-      if (factor !== 1) out.push({ uuid: item.uuid, stack: { factor } });
+      out.push({ uuid: item.uuid, stack: factor !== 1 ? { factor } : null });
     }
   }
   return out;

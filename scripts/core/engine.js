@@ -238,7 +238,10 @@ export class SyncEngine {
         equipment: [{ entityId: definition.id, entityTypeId: definition.entityTypeId, quantity: Math.min(10, left), ...container }]
       });
       if (json.dryRun) return null;
-      got.push(...addedRows(json).filter((r) => isDef(r) && Number.isInteger(r.id)).map((r) => r.id));
+      const added = addedRows(json).filter((r) => isDef(r) && Number.isInteger(r.id));
+      // D&D Beyond stacked it after all (one row holding several): not one row per copy.
+      if (added.some((r) => r.quantity > 1)) return { stacked: added.find((r) => r.quantity > 1) };
+      got.push(...added.map((r) => r.id));
     }
     if (got.length < count && this._readsCharacter(op)) {
       // The answer did not list every row: take the newest rows of this item nobody owns.
@@ -285,6 +288,11 @@ export class SyncEngine {
     const definition = { id: op.definition.id, entityTypeId: op.definition.entityTypeId };
     const rows = await this._newRows(op, definition, op.quantity);
     if (rows === null) return;
+    if (rows.stacked) {
+      await this.ids.set(op.itemId, rows.stacked.id);
+      this.log('info', `Added ${op.quantity}× ${op.name} → #${rows.stacked.id}`, op);
+      return this._verifyRow(op, rows.stacked.id, { quantity: op.quantity });
+    }
     if (!rows.length) return this._addWithoutRow(op);
     await this._storeRows(op, { definition }, rows);
     this.log('info', `Added ${op.quantity}× ${op.name} → ${rows.map((id) => `#${id}`).join(', ')}`, op);
@@ -321,6 +329,7 @@ export class SyncEngine {
     if (target > rows.length) {
       const more = await this._newRows(op, stack.definition, target - rows.length);
       if (more === null) return;
+      if (more.stacked) throw new SyncError(`${op.name}: D&D Beyond stacked the new copies in row #${more.stacked.id}; run link again`);
       rows = [...rows, ...more];
     } else if (target < rows.length) {
       gone = rows.slice(target);

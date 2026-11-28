@@ -422,6 +422,15 @@ test('engine: a non-stackable stack is one D&D Beyond row per copy (Dagger ×3 �
   assert.equal(engine.ids.stackOf('d1'), null);
 });
 
+test('engine: a "non-stackable" item that D&D Beyond stacks in one row (Piton ×4) is a plain stack', async () => {
+  const { engine, ddb, store } = fakeDeps();
+  ddbLikeAdd(engine, ddb, { 67: { name: 'Piton', stackable: true } }); // what D&D Beyond actually did
+  await engine.run(planCreate({ _id: 'p1', name: 'Piton', type: 'consumable', system: { quantity: 4 } }, CHAR, { definition: { id: 67, entityTypeId: 2, stackable: false, bundleSize: 1 } }).op);
+  assert.equal(engine.ids.stackOf('p1'), null);
+  assert.equal(store.get('p1'), ddb.rows[0].id);
+  assert.equal(ddb.rows[0].quantity, 4);
+});
+
 test('engine: more than 10 non-stackable copies are added in batches of 10', async () => {
   const { engine, ddb, calls } = fakeDeps();
   ddbLikeAdd(engine, ddb, { 4: DAGGER }, calls);

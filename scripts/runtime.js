@@ -525,14 +525,15 @@ const api = {
     const result = linkRows(items, rows);
     for (const { uuid, ddbId } of result.links) await ids.set(uuid, ddbId);
     // How D&D Beyond counts each item: one row per copy, or bundles.
-    const defs = new Map((await client.items(target.characterId, partyConfig().campaignId)).map((x) => x?.definition ?? x).map((d) => [d.id, d]));
+    const defs = new Map((await client.items(target.characterId, partyConfig().campaignId)).map((x) => x?.definition ?? x).map((d) => [`${d.entityTypeId}:${d.id}`, d]));
     const linked = items
       .map((i) => ({ ...i, ddbId: result.links.find((l) => l.uuid === i.uuid)?.ddbId ?? i.ddbId, data: fromUuidSync(i.uuid)?.toObject(false) }))
       .filter((i) => i.ddbId && rows.some((r) => r.id === i.ddbId));
     const claimed = new Set(linked.map((i) => i.ddbId));
     for (const i of items) for (const id of ids.stackOf(i.uuid)?.rows ?? []) if (!linked.some((l) => l.uuid === i.uuid)) claimed.add(id);
-    result.stacks = linkStacks(linked, rows, defs, unitFactor, claimed);
-    for (const { uuid, stack } of result.stacks) await ids.setStack(uuid, stack);
+    const stacks = linkStacks(linked, rows, defs, unitFactor, claimed);
+    for (const { uuid, stack } of stacks) if (stack || ids.stackOf(uuid)) await ids.setStack(uuid, stack);
+    result.stacks = stacks.filter((s) => s.stack);
     log('info', `Linked ${result.links.length} items on ${actor.name}; ${result.unmatchedItems.length} Foundry-only, ${result.unmatchedRows.length} DDB-only; ${result.stacks.length} counted as rows or bundles`);
     return result;
   },

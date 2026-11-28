@@ -331,12 +331,16 @@ test('link pairs existing items with their rows', async () => {
 
 test('link: a non-stackable stack claims one row per copy; a bundle counted in bags gets its factor', async () => {
   for (const id of [1, 2, 3]) ddb().inventory.push({ id, definitionId: 4, definitionTypeId: 1782728300, name: 'Dagger', quantity: 1, entityTypeId: 1782728300 });
+  // Same catalog id, other type: Rope (id 3, gear) must not be mistaken for anything else with id 3.
+  ddb().inventory.push({ id: 5, definitionId: 3, definitionTypeId: 2103445194, name: 'Rope, Hempen (50 feet)', quantity: 2, entityTypeId: 2103445194 });
   ddb().inventory.push({ id: 4, definitionId: 406, definitionTypeId: 2103445194, name: 'Ball Bearings', quantity: 1000, entityTypeId: 2103445194 });
   const pc = game.actors.get('pc1');
   const daggers = await pc.createItem({ name: 'Dagger', type: 'weapon', system: { quantity: 2, price: { value: 2, denomination: 'gp' } } }, { [MODULE_ID]: { skip: true } });
   const bag = await pc.createItem({ name: 'Ball Bearings', type: 'consumable', system: { quantity: 1, price: { value: 1, denomination: 'gp' } } }, { [MODULE_ID]: { skip: true } });
+  const rope = await pc.createItem({ name: 'Rope, Hempen (50 feet)', type: 'loot', system: { quantity: 2 }, flags: { [MODULE_ID]: { stack: { rows: [5], definition: { id: 3, entityTypeId: 1 } } } } }, { [MODULE_ID]: { skip: true } });
   await api.link(pc);
   assert.equal(daggers.getFlag(MODULE_ID, 'stack').rows.length, 2, 'two of the three dagger rows');
+  assert.equal(rope.getFlag(MODULE_ID, 'stack') ?? null, null, 'a wrong old stack flag is cleared');
   assert.deepEqual(bag.getFlag(MODULE_ID, 'stack'), { factor: 1000 });
   await daggers.update({ system: { quantity: 1 } });
   await bag.update({ system: { quantity: 2 } });
