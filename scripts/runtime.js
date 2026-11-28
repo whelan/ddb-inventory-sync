@@ -195,6 +195,11 @@ async function planAddFor(uuid) {
   const itemData = item.toObject(false);
   let definition = matchDefinition(itemData, null, MODULE_ID);
   if (!definition) definition = matchDefinition(itemData, await definitionIndex(target.characterId), MODULE_ID);
+  else {
+    // Matched by a flag: the catalog still says how D&D Beyond stacks it (one row per copy, bundles).
+    const index = await definitionIndex(target.characterId).catch(() => null);
+    if (index) definition = matchDefinition(itemData, index, MODULE_ID);
+  }
   const { op, reason, unmatched } = planCreate(itemData, target, { definition, unmatched: setting('unmatched') });
   if (!op) {
     log(unmatched ? 'warn' : 'debug', `${item.name}: ${reason}`);

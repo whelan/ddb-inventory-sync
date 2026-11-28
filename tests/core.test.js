@@ -60,6 +60,15 @@ test('matchDefinition: D&D Beyond\'s "Noun, Adjective" order and plural names (s
   assert.equal(matchDefinition({ name: 'Potion of Superior Healing' }, potions, MODULE_ID)?.id, 5134);
 });
 
+test('matchDefinition by flag also gets how D&D Beyond stacks it from the catalog (seen live: Stake ×3 → 9)', () => {
+  const index = buildIndex([{ id: 206, entityTypeId: 2103445194, name: 'Stake', stackable: true, bundleSize: 3, cost: 0 }, { id: 4607, entityTypeId: 112130694, name: 'Cloak of Protection', stackable: false, bundleSize: 1 }]);
+  const stake = matchDefinition({ name: 'Stake (Wooden)', flags: { ddbimporter: { definitionId: 206, definitionEntityTypeId: 2103445194 } } }, index, MODULE_ID);
+  assert.deepEqual([stake.id, stake.source, stake.stackable, stake.bundleSize], [206, 'ddbimporter', true, 3]);
+  const cloak = matchDefinition({ name: 'x', flags: { [MODULE_ID]: { definition: { id: 4607, entityTypeId: 112130694 } } } }, index, MODULE_ID);
+  assert.equal(cloak.stackable, false);
+  assert.equal(matchDefinition({ name: 'x', flags: { ddbimporter: { definitionId: 1, definitionEntityTypeId: 2 } } }, null, MODULE_ID).stackable, undefined, 'no index: flag only');
+});
+
 test('matchDefinition by name carries how D&D Beyond stacks the item', () => {
   const index = buildIndex([{ id: 437, entityTypeId: 2, name: 'Torch', stackable: true, bundleSize: 1 }]);
   const m = matchDefinition({ name: 'Torch' }, index, MODULE_ID);

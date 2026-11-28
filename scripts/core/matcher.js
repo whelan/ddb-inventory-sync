@@ -55,6 +55,8 @@ export function nameVariants(name) {
 export function buildIndex(definitions) {
   const rank = (d) => (d.isHomebrew ? 3 : d.isLegacy ? 1 : 2);
   const index = new Map();
+  // `${entityTypeId}:${id}` -> entry, for items matched by a flag (ids repeat across types).
+  index.byKey = new Map();
   for (const def of definitions ?? []) {
     const d = def?.definition ?? def; // tolerate wrapped rows
     if (!d || !Number.isInteger(d.id) || !Number.isInteger(d.entityTypeId) || !d.name) continue;
@@ -69,6 +71,7 @@ export function buildIndex(definitions) {
       bundleSize: Number.isInteger(d.bundleSize) ? d.bundleSize : null,
       cost: Number.isFinite(Number(d.cost)) && d.cost !== null ? Number(d.cost) : null
     };
+    index.byKey.set(`${entry.entityTypeId}:${entry.id}`, entry);
     const existing = index.get(key);
     if (!existing || rank(entry) > rank(existing)) index.set(key, entry);
   }
@@ -83,13 +86,16 @@ export function buildIndex(definitions) {
  * @returns {{id:number, entityTypeId:number, stackable?:boolean|null, bundleSize?:number|null, source:'flag'|'ddbimporter'|'name'} | null}
  */
 export function matchDefinition(item, index, moduleId) {
+  // A flag names the definition; the catalog (when loaded) says how D&D Beyond stacks it.
+  const fromFlag = (id, entityTypeId, source) => {
+    const hit = index?.byKey?.get(`${entityTypeId}:${id}`);
+    return hit ? { id, entityTypeId, stackable: hit.stackable ?? null, bundleSize: hit.bundleSize ?? null, cost: hit.cost ?? null, source } : { id, entityTypeId, source };
+  };
   const own = item?.flags?.[moduleId]?.definition;
-  if (Number.isInteger(own?.id) && Number.isInteger(own?.entityTypeId)) {
-    return { id: own.id, entityTypeId: own.entityTypeId, source: 'flag' };
-  }
+  if (Number.isInteger(own?.id) && Number.isInteger(own?.entityTypeId)) return fromFlag(own.id, own.entityTypeId, 'flag');
   const imp = item?.flags?.ddbimporter;
   if (Number.isInteger(imp?.definitionId) && Number.isInteger(imp?.definitionEntityTypeId)) {
-    return { id: imp.definitionId, entityTypeId: imp.definitionEntityTypeId, source: 'ddbimporter' };
+    return fromFlag(imp.definitionId, imp.definitionEntityTypeId, 'ddbimporter');
   }
   if (!index) return null;
   for (const variant of nameVariants(item?.name)) {
