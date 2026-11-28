@@ -69,6 +69,7 @@ test('readCharacter: read-only view of a mapped character (rows, custom items, c
   const r = await api.readCharacter(111);
   assert.equal(r.characterId, 111);
   assert.ok(Array.isArray(r.inventory) && Array.isArray(r.customItems));
+  for (const row of r.inventory) assert.ok('equipped' in row && 'isAttuned' in row);
   assert.ok(r.currencies);
   assert.equal(writes().length, before);
   assert.ok(!JSON.stringify(r).includes('COBALT'));

@@ -434,7 +434,7 @@ const api = {
       name: d.name ?? null,
       campaignId: d.campaignId ?? null,
       currencies: d.currencies ?? null,
-      inventory: (d.inventory ?? []).map((r) => ({ id: r.id, name: r.name, quantity: r.quantity, definitionId: r.definitionId ?? null, customItemId: r.customItemId ?? null, containerEntityId: r.containerEntityId ?? null })),
+      inventory: (d.inventory ?? []).map((r) => ({ id: r.id, name: r.name, quantity: r.quantity, definitionId: r.definitionId ?? null, customItemId: r.customItemId ?? null, containerEntityId: r.containerEntityId ?? null, equipped: !!r.equipped, isAttuned: !!r.isAttuned })),
       customItems: (d.customItems ?? []).map((c) => ({ id: c.id, name: c.name, quantity: c.quantity }))
     };
   },
