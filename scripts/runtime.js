@@ -338,7 +338,7 @@ function registerHooks() {
       if (foundry.utils.hasProperty(changes, 'system.currency')) log('debug', `${actor.name}: coins changed with other data (an import?) not sent`);
       return;
     }
-    const op = planCurrency(actor.system?.currency, changes, target, previous);
+    const op = planCurrency(actor.system?.currency, changes, target, previous, { electrum: setting('useElectrum') !== false });
     if (op) queue.push(op);
   });
 

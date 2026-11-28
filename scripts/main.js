@@ -118,7 +118,7 @@ async function ensureDevMacro() {
   }
 }
 
-const MODULE_SETTINGS = ['proxyUrl', 'enabled', 'dryRun', 'currencyMode', 'verifyWrites', 'partyActorId', 'partyCampaignId', 'partyCarrierCharacterId', 'unmatched', 'syncCurrency', 'syncEquipped', 'devRuntimeUrl', 'debug'];
+const MODULE_SETTINGS = ['proxyUrl', 'enabled', 'dryRun', 'currencyMode', 'verifyWrites', 'partyActorId', 'partyCampaignId', 'partyCarrierCharacterId', 'unmatched', 'syncCurrency', 'useElectrum', 'syncEquipped', 'devRuntimeUrl', 'debug'];
 
 /** Apply settings for a test run. Cookies are never set this way: Lars enters them. */
 async function configure({ module = {}, ddbSync = {} } = {}) {

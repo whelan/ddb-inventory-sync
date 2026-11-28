@@ -251,15 +251,22 @@ function purse(currency) {
   return coins;
 }
 
+/** A purse without electrum: each ep becomes 5 sp. */
+export function foldElectrum(coins) {
+  if (!coins) return coins;
+  return { ...coins, sp: (coins.sp ?? 0) + 5 * (coins.ep ?? 0), ep: 0 };
+}
+
 /**
  * A synced actor's coins changed.
  * @param {object} currency  actor.system.currency after the update
  * @param {object} changes   the hook's changes
  * @param {object|null} previous  actor.system.currency before, if known
+ * @param {{electrum?: boolean}} options  electrum false: the table does not use ep, so it goes as silver
  */
-export function planCurrency(currency, changes, target, previous = null) {
+export function planCurrency(currency, changes, target, previous = null, { electrum = true } = {}) {
   if (!target || !has(changes, 'system.currency')) return null;
-  const coins = purse(currency);
+  let coins = purse(currency);
   let delta = null;
   if (previous) {
     const before = purse(previous);
@@ -267,13 +274,18 @@ export function planCurrency(currency, changes, target, previous = null) {
     for (const coin of COINS) delta[coin] = coins[coin] - before[coin];
     if (COINS.every((c) => delta[c] === 0)) return null; // nothing actually moved
   }
+  if (!electrum) {
+    coins = foldElectrum(coins);
+    delta = foldElectrum(delta);
+  }
   return {
     kind: 'currency',
     characterId: target.characterId,
     scope: target.kind,
     destination: { id: target.container.id, typeId: target.container.typeId },
     coins,
-    delta
+    delta,
+    ...(electrum ? {} : { foldElectrum: true })
   };
 }
 

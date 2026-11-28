@@ -511,6 +511,8 @@ export class SyncEngine {
       const now = data.currencies ?? {};
       coins = {};
       for (const coin of COINS) coins[coin] = Math.max(0, (Number(now[coin]) || 0) + (op.delta[coin] ?? 0));
+      // No electrum at this table: what D&D Beyond holds in ep goes to silver too.
+      if (op.foldElectrum && coins.ep) coins = { ...coins, sp: coins.sp + 5 * coins.ep, ep: 0 };
       if (COINS.every((c) => coins[c] === (Number(now[c]) || 0))) return;
     }
     await this._call(op, 'currency', { ...coins, destinationEntityId: op.destination.id, destinationEntityTypeId: op.destination.typeId });

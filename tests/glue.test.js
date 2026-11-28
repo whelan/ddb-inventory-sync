@@ -181,6 +181,24 @@ test('a player used a potion on the D&D Beyond sheet: Foundry buying one more ke
   assert.equal(ddb().inventory[0].quantity, 2, '1 on D&D Beyond + 1 bought');
 });
 
+test('no electrum at the table: change Item Piles gives in ep lands on D&D Beyond as silver', async () => {
+  F.set(MODULE_ID, 'useElectrum', false);
+  try {
+    const pc = game.actors.get('pc1');
+    await pc.update({ system: { currency: { gp: 9, ep: 1 } } }); // paid 5 sp with a gold piece, got 1 ep back
+    await settle();
+    assert.deepEqual([ddb().currencies.gp, ddb().currencies.sp, ddb().currencies.ep], [9, 5, 0]);
+  } finally {
+    F.set(MODULE_ID, 'useElectrum', true);
+  }
+});
+
+test('Dev configure accepts useElectrum', async () => {
+  const r = await game.modules.get(MODULE_ID).dev({ action: 'configure', module: { useElectrum: false } });
+  assert.equal(r.settings.useElectrum, false);
+  await game.modules.get(MODULE_ID).dev({ action: 'configure', module: { useElectrum: true } });
+});
+
 test('coins: delta keeps gold spent on D&D Beyond; absolute mode overwrites', async () => {
   const pc = game.actors.get('pc1');
   ddb().currencies.gp = 4; // spent 6 on the D&D Beyond sheet

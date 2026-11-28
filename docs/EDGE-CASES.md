@@ -71,6 +71,7 @@ and applies the Foundry change to what D&D Beyond holds.
 | Party coins | Delta on what the party holds on D&D Beyond (read with `partyRead`): gold a player moved there is kept | Absolute | core *engine currency … the party too* |
 | Several quick changes | Folded into one write, deltas summed | Latest value | core *coalesce and merge*, glue *several quick coin changes* |
 | Coins sent | Always all five coins, never a partial purse | | core *planCurrency* |
+| Table without electrum (*Electrum pieces* off) | ep goes as 5 sp each, also ep already on D&D Beyond at the next coin change | same | core *planCurrency without electrum*, glue *no electrum at the table* |
 
 ## Failures
 

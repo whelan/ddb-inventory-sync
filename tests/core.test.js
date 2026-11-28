@@ -183,6 +183,22 @@ test('planCurrency: delta from the previous purse, nothing when nothing moved', 
   assert.equal(planCurrency({ gp: 1 }, { system: { attributes: {} } }, CHAR), null);
 });
 
+test('planCurrency without electrum: ep goes as 5 sp each (seen live: Item Piles gave change as 1 ep)', () => {
+  // Bought Rations (5 sp) with only gold: Item Piles took 1 gp and gave 1 ep back.
+  const op = planCurrency({ gp: 1050, ep: 1, sp: 0 }, { system: { currency: { gp: 1050, ep: 1 } } }, CHAR, { gp: 1051, ep: 0, sp: 0 }, { electrum: false });
+  assert.deepEqual(op.coins, { cp: 0, sp: 5, ep: 0, gp: 1050, pp: 0 });
+  assert.deepEqual(op.delta, { cp: 0, sp: 5, ep: 0, gp: -1, pp: 0 });
+  assert.equal(op.foldElectrum, true);
+  // with electrum (the default) nothing changes
+  assert.deepEqual(planCurrency({ gp: 1050, ep: 1 }, { system: { currency: { ep: 1 } } }, CHAR, { gp: 1051 }).delta.ep, 1);
+});
+
+test('engine currency without electrum: electrum already on D&D Beyond is folded into silver', async () => {
+  const { engine, ddb } = fakeDeps({ currencies: { cp: 0, sp: 2, ep: 3, gp: 10, pp: 0 } });
+  await engine.run({ kind: 'currency', characterId: 111, scope: 'character', destination: { id: 111, typeId: ENTITY_TYPES.CHARACTER }, coins: { cp: 0, sp: 0, ep: 0, gp: 9, pp: 0 }, delta: { cp: 0, sp: 0, ep: 0, gp: -1, pp: 0 }, foldElectrum: true });
+  assert.deepEqual(ddb.currencies, { cp: 0, sp: 17, ep: 0, gp: 9, pp: 0 });
+});
+
 test('foreign updates: an import touches more than inventory fields', () => {
   assert.deepEqual(changedPaths({ system: { quantity: 2 }, 'flags.x.y': 1 }), ['system.quantity', 'flags.x.y']);
   assert.equal(isForeignItemUpdate({ system: { quantity: 3 }, _stats: { modifiedTime: 1 } }), false);
