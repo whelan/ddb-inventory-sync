@@ -23,11 +23,33 @@ import { SyncEngine, addedRows } from '../scripts/core/engine.js';
 import { invertMapping, resolveTarget } from '../scripts/core/targets.js';
 import { findRowFor, linkRows, looksLikeImport } from '../scripts/core/linker.js';
 import { ProxyClient } from '../scripts/core/client.js';
+import { SenderLease } from '../scripts/core/lease.js';
 
 const CHAR = { kind: 'character', characterId: 111, container: { id: 111, typeId: ENTITY_TYPES.CHARACTER } };
 const PARTY = { kind: 'party', characterId: 111, container: { id: 999, typeId: ENTITY_TYPES.CAMPAIGN } };
 const rope = { _id: 'i1', name: 'Rope, Hempen (50 feet)', type: 'loot', system: { quantity: 2 } };
 const opts = { moduleId: MODULE_ID };
+
+// --- sender lease (one tab sends) -------------------------------------------
+test('SenderLease: of two tabs of the same GM one sends; release or a stale lease hands over', async () => {
+  let stored = null;
+  let t = 1000;
+  const mk = (session) => new SenderLease({ session, read: () => stored, write: async (l) => (stored = l), now: () => t, ttl: 75000 });
+  const a = mk('tab-a');
+  const b = mk('tab-b');
+  assert.equal(await a.tick(), true);
+  assert.equal(await b.tick(), false, 'b leaves it to a');
+  assert.equal(a.holds() && !b.holds(), true);
+  t += 30000;
+  await a.tick(); // a renews
+  t += 60000;
+  assert.equal(await b.tick(), false, 'renewed 60 s ago: still a');
+  t += 20000; // a crashed: 80 s since its last renewal
+  assert.equal(await b.tick(), true, 'b takes over a stale lease');
+  assert.equal(a.holds(), false);
+  await b.release();
+  assert.equal(await a.tick(), true, 'released: a takes it at once');
+});
 
 // --- matcher ---------------------------------------------------------------
 test('normalizeName folds case, accents, apostrophes and punctuation', () => {

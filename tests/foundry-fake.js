@@ -182,7 +182,18 @@ export function installFoundry() {
       set: async (mod, key, value) => settings.set(`${mod}.${key}`, value)
     },
     users: Object.assign(users, { activeGM: { isSelf: true } }),
-    user: { isGM: true },
+    user: {
+      id: 'gm',
+      isGM: true,
+      flags: {},
+      getFlag(mod, key) {
+        return this.flags?.[mod]?.[key];
+      },
+      async setFlag(mod, key, value) {
+        (this.flags[mod] ??= {})[key] = structuredClone(value);
+        return this;
+      }
+    },
     modules: new Map([['ddb-inventory-sync', { active: true }], ['item-piles', { active: true }], ['ddb-sync', { active: true }]]),
     actors,
     macros
@@ -199,7 +210,8 @@ export function installFoundry() {
     foundry: {
       utils: {
         hasProperty: (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj) !== undefined,
-        escapeHTML: (s) => s
+        escapeHTML: (s) => s,
+        randomID: () => Math.random().toString(36).slice(2, 18)
       },
       applications: { api: { ApplicationV2, DialogV2: { prompt: async () => null } } }
     }

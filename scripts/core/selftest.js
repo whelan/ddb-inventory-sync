@@ -24,7 +24,9 @@ export async function runDiagnostics(ctx) {
   const s = ctx.settings;
   report.push(step('Sync', s.enabled ? (s.dryRun ? 'warn' : 'ok') : 'warn', s.enabled ? (s.dryRun ? 'on, DRY RUN (nothing is written)' : 'on, live') : 'off'));
   report.push(step('Mode', 'info', `${s.currencyMode}${s.verifyWrites ? ', verify writes' : ''}`));
-  report.push(step('This client sends', ctx.isActiveGM ? 'ok' : 'warn', ctx.isActiveGM ? 'active GM' : 'not the active GM — another GM client sends'));
+  if (!ctx.isActiveGM) report.push(step('This client sends', 'warn', 'not the active GM — another GM client sends'));
+  else if (ctx.isSender === false) report.push(step('This client sends', 'info', 'another tab or device of this GM holds the sender lease and sends'));
+  else report.push(step('This client sends', 'ok', 'active GM (this tab holds the sender lease)'));
   if (ctx.paused) report.push(step('Paused', 'warn', 'api.resume() to continue'));
   if (ctx.modules.ddbImporterDynamicSync) report.push(step('DDB Importer dynamic sync', 'fail', 'also on: changes would be sent twice'));
   report.push(step('Item Piles', ctx.modules.itemPiles ? 'ok' : 'info', ctx.modules.itemPiles ? 'active' : 'not active (other sheets still sync)'));

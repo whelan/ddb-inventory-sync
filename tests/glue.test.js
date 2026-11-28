@@ -533,3 +533,17 @@ test('a copy that carries another item\'s row id has it cleared on the item, als
   assert.equal(copy.getFlag(MODULE_ID, 'stack') ?? null, null);
   F.set(MODULE_ID, 'dryRun', false);
 });
+
+test('two tabs of the same GM: only the one holding the sender lease sends', async () => {
+  const pc = game.actors.get('pc1');
+  await game.user.setFlag(MODULE_ID, 'sender', { session: 'another-tab', at: Date.now() });
+  await pc.createItem(potion(1));
+  await settle();
+  assert.deepEqual(writes(), [], 'the other tab sends this one');
+  assert.equal(api.sender.holds, false);
+  await game.user.setFlag(MODULE_ID, 'sender', { session: 'another-tab', at: 0 }); // that tab closed
+  assert.equal(await api.senderTick(), true);
+  await pc.createItem(potion(1, { name: 'Dagger', type: 'weapon' }));
+  await settle();
+  assert.deepEqual(ddb().inventory.map((r) => r.name), ['Dagger']);
+});

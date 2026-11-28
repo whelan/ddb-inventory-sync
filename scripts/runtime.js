@@ -21,6 +21,7 @@
  */
 import { MODULE_ID, SKIP_OPTION } from './core/constants.js';
 import { buildIndex, matchDefinition, normalizeName } from './core/matcher.js';
+import { SenderLease } from './core/lease.js';
 import {
   coalesceKey,
   mergeOps,
@@ -57,7 +58,18 @@ function log(level, message, op) {
 
 let paused = false;
 const isActiveGM = () => !!game.users.activeGM?.isSelf;
-const enabled = () => setting('enabled') && isActiveGM() && !paused;
+// The same GM user can be connected from several tabs or devices, each the "active GM":
+// a lease on the GM user's flags picks the one that sends. The session survives a hot reload.
+const moduleEntryRef = () => game.modules.get(MODULE_ID) ?? {};
+const senderSession = (moduleEntryRef().senderSession ??= foundry.utils?.randomID?.() ?? Math.random().toString(36).slice(2, 18));
+const canLease = () => typeof game.user?.setFlag === 'function' && typeof game.user?.getFlag === 'function';
+const lease = new SenderLease({
+  session: senderSession,
+  read: () => game.user?.getFlag?.(MODULE_ID, 'sender') ?? null,
+  write: (l) => game.user.setFlag(MODULE_ID, 'sender', l)
+});
+const isSender = () => !canLease() || lease.holds();
+const enabled = () => setting('enabled') && isActiveGM() && isSender() && !paused;
 const skipped = (options) => !!options?.[SKIP_OPTION]?.skip;
 
 function partyConfig() {
@@ -498,6 +510,17 @@ const api = {
     return out;
   },
 
+  /** Which tab of this GM sends: { session, holds, lease }. */
+  get sender() {
+    return { session: senderSession, holds: isSender(), lease: canLease() ? lease.current() : null };
+  },
+
+  /** Renew or claim the sender lease now (it is renewed every 30 s anyway). */
+  async senderTick() {
+    if (!canLease() || !isActiveGM()) return isSender();
+    return lease.tick();
+  },
+
   /** Read-only view of the campaign's party inventory and purse on D&D Beyond (through the party's carrier). */
   async readParty() {
     const target = targetFor(game.actors.get(partyConfig().actorId));
@@ -712,6 +735,7 @@ function diagnosticsContext() {
       proxyUrl: setting('proxyUrl') || foreignSetting('ddb-sync', 'proxyUrl') || ''
     },
     isActiveGM: isActiveGM(),
+    isSender: isSender(),
     paused,
     modules: {
       itemPiles: !!game.modules.get('item-piles')?.active,
@@ -746,6 +770,13 @@ export async function start({ menus = {}, reloaded = false } = {}) {
   if (reloaded) registerSettings(menus); // pick up settings added since the page loaded
   for (const actor of game.actors) snapshotActor(actor);
   registerHooks();
+  if (canLease() && isActiveGM()) await lease.tick().catch(() => {});
+  const leaseTimer = setInterval(() => {
+    if (canLease() && isActiveGM()) lease.tick().catch(() => {});
+  }, 30000);
+  leaseTimer.unref?.(); // Node (tests) must be able to exit
+  const releaseLease = () => lease.release().catch(() => {});
+  globalThis.addEventListener?.('beforeunload', releaseLease);
   await ensureTestMacro().catch((err) => log('warn', `Could not create the test macro: ${err.message}`));
   if (!reloaded && game.user.isGM && diagnosticsContext().modules.ddbImporterDynamicSync) {
     ui.notifications.warn('DDB Inventory Sync: DDB Importer dynamic sync is on as well — inventory changes would be sent twice.');
@@ -754,6 +785,8 @@ export async function start({ menus = {}, reloaded = false } = {}) {
   return {
     api,
     async stop() {
+      clearInterval(leaseTimer);
+      globalThis.removeEventListener?.('beforeunload', releaseLease);
       for (const [name, id] of hookIds.splice(0)) Hooks.off(name, id);
       for (const b of batches.values()) clearTimeout(b.timer);
       batches.clear();
