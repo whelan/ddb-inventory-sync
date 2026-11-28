@@ -573,3 +573,25 @@ test('the queue survives a page reload: kept in localStorage, a removal keeps it
     delete globalThis.localStorage;
   }
 });
+
+test('party purse from D&D Beyond into Foundry: on demand, and after each party coin write ("always")', async () => {
+  const stash = game.actors.get('party');
+  await stash.update({ system: { currency: { gp: 5, sp: 0, cp: 0, ep: 0, pp: 0 } } }, { [MODULE_ID]: { skip: true } });
+  if (!mock.state.party.has(999)) mock.state.party.set(999, { inventory: [], currencies: { cp: 0, sp: 0, ep: 0, gp: 5, pp: 0 } });
+  party().currencies.gp = 13; // a player put 8 gp in on D&D Beyond
+  const before = writes().length;
+  await api.pullPartyCoins();
+  assert.equal(stash.system.currency.gp, 13);
+  await settle();
+  assert.equal(writes().length, before, 'pulling is not sent back');
+  F.set(MODULE_ID, 'pullPartyCoins', 'always');
+  try {
+    party().currencies.gp = 20; // another 7 on D&D Beyond
+    await stash.update({ system: { currency: { gp: 15 } } }); // Foundry +2
+    await settle();
+    assert.equal(party().currencies.gp, 22);
+    assert.equal(stash.system.currency.gp, 22, 'Foundry follows what D&D Beyond holds now');
+  } finally {
+    F.set(MODULE_ID, 'pullPartyCoins', 'off');
+  }
+});

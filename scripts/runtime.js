@@ -228,8 +228,23 @@ const engine = new SyncEngine({
   log,
   dryRun: () => setting('dryRun'),
   mode: () => setting('currencyMode'),
-  verify: () => setting('verifyWrites')
+  verify: () => setting('verifyWrites'),
+  onPartyCoins: async (coins) => {
+    if (setting('pullPartyCoins') === 'always') await setPartyActorCoins(coins);
+  }
 });
+
+/** Put D&D Beyond's party purse on the Foundry party actor, without sending it back. */
+async function setPartyActorCoins(coins) {
+  const actor = game.actors.get(partyConfig().actorId);
+  if (!actor || !coins) return null;
+  const now = actor.system?.currency ?? {};
+  const next = Object.fromEntries(['cp', 'sp', 'ep', 'gp', 'pp'].map((c) => [c, Math.max(0, Math.floor(Number(coins[c]) || 0))]));
+  if (Object.keys(next).every((c) => (Number(now[c]) || 0) === next[c])) return next;
+  await actor.update({ system: { currency: next } }, { [SKIP_OPTION]: { skip: true } });
+  log('info', `Party purse from D&D Beyond: ${Object.entries(next).filter(([, n]) => n).map(([c, n]) => `${n} ${c}`).join(', ') || 'empty'}`);
+  return next;
+}
 // --- The queue survives a page reload (this browser): localStorage, one key per world ---
 const queueKey = () => `${MODULE_ID}.queue.${game.world?.id ?? 'world'}`;
 function saveQueue() {
@@ -568,6 +583,12 @@ const api = {
     queue.failed.splice(0);
   },
 
+  /** Bring the party's coins on D&D Beyond into the Foundry party actor (not sent back). */
+  async pullPartyCoins() {
+    const party = await api.readParty();
+    return setPartyActorCoins(party.currencies);
+  },
+
   /** Which tab of this GM sends: { session, holds, lease }. */
   get sender() {
     return { session: senderSession, holds: isSender(), lease: canLease() ? lease.current() : null };
@@ -831,6 +852,9 @@ export async function start({ menus = {}, reloaded = false } = {}) {
   if (canLease() && isActiveGM()) await lease.tick().catch(() => {});
   let wasSender = isActiveGM() && isSender();
   if (wasSender) api.restoreQueue({ onlyFailed: reloaded });
+  if (wasSender && !reloaded && setting('enabled') && ['ready', 'always'].includes(setting('pullPartyCoins')) && partyConfig().actorId) {
+    api.pullPartyCoins().catch((err) => log('warn', `Party purse from D&D Beyond: ${err.message}`));
+  }
   const leaseTimer = setInterval(async () => {
     if (!canLease() || !isActiveGM()) return;
     await lease.tick().catch(() => {});

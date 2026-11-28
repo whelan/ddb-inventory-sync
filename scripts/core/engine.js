@@ -74,9 +74,10 @@ export class SyncEngine {
     mode = () => 'delta',
     verify = () => false,
     retries = 2,
-    sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    onPartyCoins = () => {}
   }) {
-    Object.assign(this, { client, ids, planAddFor, log, dryRun, mode, verify, retries, sleep });
+    Object.assign(this, { client, ids, planAddFor, log, dryRun, mode, verify, retries, sleep, onPartyCoins });
     /** Party items added without a row id answer: the row exists but cannot be found (the party cannot be read). */
     this._partyRowUnknown = new Set();
     /** Items whose D&D Beyond row a player removed: in delta mode only what Foundry adds later goes back. */
@@ -571,5 +572,7 @@ export class SyncEngine {
       const off = COINS.filter((c) => (Number(after[c]) || 0) !== coins[c]);
       if (off.length) throw new SyncError(`Verify failed: coins on D&D Beyond differ (${off.map((c) => `${c} ${after[c]}≠${coins[c]}`).join(', ')})`);
     }
+    // What the party holds on D&D Beyond now, for a Foundry party that follows it.
+    if (op.scope === 'party' && !this.dryRun() && this._canRead(op)) await this.onPartyCoins({ ...coins }, op);
   }
 }

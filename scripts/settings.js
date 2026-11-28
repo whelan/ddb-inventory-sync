@@ -63,6 +63,13 @@ export function registerSettings(menus = {}) {
     default: true
   });
   world('syncCurrency', { name: 'Sync coins', type: Boolean, default: true });
+  world('pullPartyCoins', {
+    name: 'Party purse from D&D Beyond',
+    hint: 'Bring the party\'s coins on D&D Beyond into the Foundry party actor, so gold a player moved there shows in Foundry too. "At world load": once when the GM loads the world. "Always": also after every party coin change (the module reads the party then anyway).',
+    type: String,
+    choices: { off: 'Off', ready: 'At world load', always: 'Always' },
+    default: 'off'
+  });
   world('useElectrum', {
     name: 'Electrum pieces (ep)',
     hint: 'Off if your table does not use electrum: ep in Foundry (e.g. change from Item Piles) goes to D&D Beyond as 5 sp each, and ep already on D&D Beyond is turned into silver at the next coin change. To stop Item Piles giving change in ep at all, also remove EP from Item Piles\' currencies.',
