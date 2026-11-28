@@ -306,7 +306,15 @@ function registerHooks() {
       'create',
       item.parent,
       item.toObject(false),
-      () => queue.push({ kind: 'planAdd', itemId: item.uuid, name: item.name, characterId: target.characterId, scope: target.kind }),
+      async () => {
+        // Clear the copied ids on the item itself, so they do not come back after a reload
+        // (an add that failed, or dry run); it stays known to have no row of its own yet.
+        if (item.getFlag?.(MODULE_ID, 'ddbId') || item.getFlag?.(MODULE_ID, 'ddbCustomId') || stackFlag(item)) {
+          await ids.unlink(item.uuid).catch(() => {});
+          memory.set(item.uuid, null);
+        }
+        queue.push({ kind: 'planAdd', itemId: item.uuid, name: item.name, characterId: target.characterId, scope: target.kind });
+      },
       () => {
         // An imported item already has its D&D Beyond row: keep the id it carries.
         pendingCreates.delete(item.uuid);

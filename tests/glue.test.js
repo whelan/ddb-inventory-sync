@@ -522,3 +522,13 @@ test('an item that arrives equipped and attuned (or is equipped before its add g
   assert.equal(row('Longsword').isAttuned, true);
   assert.equal(row('Rope, Hempen (50 feet)').equipped, true);
 });
+
+test('a copy that carries another item\'s row id has it cleared on the item, also in dry run (survives a reload)', async () => {
+  F.set(MODULE_ID, 'dryRun', true);
+  const pc = game.actors.get('pc1');
+  const copy = await pc.createItem({ name: 'Potion of Healing', type: 'consumable', system: { quantity: 1 }, flags: { [MODULE_ID]: { ddbId: 4242, stack: { rows: [4242], definition: { id: 2, entityTypeId: 1 } } } } });
+  await settle();
+  assert.equal(copy.getFlag(MODULE_ID, 'ddbId') || null, null);
+  assert.equal(copy.getFlag(MODULE_ID, 'stack') ?? null, null);
+  F.set(MODULE_ID, 'dryRun', false);
+});
