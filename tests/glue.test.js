@@ -230,6 +230,15 @@ test('coins: delta keeps gold spent on D&D Beyond; absolute mode overwrites', as
   assert.equal(ddb().currencies.gp, 6);
 });
 
+test('coins: paying copper that only Foundry holds breaks a gold piece on D&D Beyond (delta mode)', async () => {
+  const pc = game.actors.get('pc1');
+  await pc.update({ system: { currency: { cp: 25 } } }, { [MODULE_ID]: { skip: true } }); // Foundry has copper, D&D Beyond has none
+  ddb().currencies = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0 };
+  await pc.update({ system: { currency: { cp: 23 } } }); // bought a torch for 2 cp
+  await settle();
+  assert.deepEqual({ ...ddb().currencies }, { cp: 8, sp: 9, ep: 0, gp: 9, pp: 0 });
+});
+
 test('several quick coin changes fold into one write per lane', async () => {
   const pc = game.actors.get('pc1');
   const gate = mock.state.config;

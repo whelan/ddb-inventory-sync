@@ -28,6 +28,7 @@
  */
 import { COINS, ENTITY_TYPES } from './constants.js';
 import { findRowFor } from './linker.js';
+import { applyCoinDelta } from './planner.js';
 
 /** The new inventory rows in a write response (D&D Beyond answers `data.addItems`). */
 export function addedRows(json) {
@@ -569,8 +570,10 @@ export class SyncEngine {
     if (this._delta(op) && op.delta && !this.dryRun()) {
       const data = await this._read(op);
       const now = data.currencies ?? {};
-      coins = {};
-      for (const coin of COINS) coins[coin] = Math.max(0, (Number(now[coin]) || 0) + (op.delta[coin] ?? 0));
+      // Make change when D&D Beyond lacks the coin paid in (2 cp out of a purse of gold).
+      const made = applyCoinDelta(now, op.delta);
+      coins = made.coins;
+      if (made.short) this.log('warn', `${op.scope === 'party' ? 'Party coins' : 'Coins'}: D&D Beyond was ${made.short} cp short of the payment; the purse is now empty`, op);
       // No electrum at this table: what D&D Beyond holds in ep goes to silver too.
       if (op.foldElectrum && coins.ep) coins = { ...coins, sp: coins.sp + 5 * coins.ep, ep: 0 };
       if (COINS.every((c) => coins[c] === (Number(now[c]) || 0))) return;
