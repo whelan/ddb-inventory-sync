@@ -195,6 +195,8 @@ test('resolveTarget: party actor, own flag, ddb-sync mapping, DDB Importer flag'
   assert.equal(resolveTarget({ _id: 'a', flags: { [MODULE_ID]: { characterId: '333' } } }, ctx).characterId, 333);
   assert.equal(resolveTarget({ _id: 'a', flags: { ddbimporter: { dndbeyond: { characterId: 444 } } } }, ctx).characterId, 444);
   assert.equal(resolveTarget({ _id: 'merchant' }, ctx), null);
+  assert.equal(resolveTarget({ _id: 'party' }, { ...ctx, party: { ...ctx.party, actorId: 'Actor.party' } })?.kind, 'party', 'the setting may hold the actor UUID (Actor.<id>), as Foundry copies it');
+  assert.equal(resolveTarget({ _id: 'party' }, { ...ctx, party: { ...ctx.party, actorId: ' party ' } })?.kind, 'party', 'stray spaces are ignored');
   assert.equal(resolveTarget({ _id: 'party' }, { ...ctx, party: { actorId: 'party' } }), null, 'no campaign -> not synced');
   assert.equal(resolveTarget({ _id: 'party' }, { ...ctx, actorToDdb: new Map(), party: { actorId: 'party', campaignId: 9 } }), null, 'no carrier -> not synced');
 });

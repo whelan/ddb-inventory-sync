@@ -85,7 +85,7 @@ export function registerSettings(menus = {}) {
   });
   world('partyActorId', {
     name: 'Party actor ID',
-    hint: 'Foundry actor (an Item Piles vault or a dnd5e group) whose items and coins are the campaign\'s party inventory on D&D Beyond.',
+    hint: 'Foundry actor (an Item Piles vault or a dnd5e group) whose items and coins are the campaign\'s party inventory on D&D Beyond. Its id, or its UUID (Actor.<id>).',
     type: String,
     default: ''
   });

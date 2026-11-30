@@ -34,7 +34,9 @@ export function resolveTarget(actor, ctx) {
   if (!actorId) return null;
 
   const party = ctx.party ?? {};
-  if (party.actorId && party.actorId === actorId) {
+  // The setting may hold the bare id or the UUID Foundry copies ("Actor.<id>").
+  const partyActorId = String(party.actorId ?? '').trim().replace(/^Actor\./, '');
+  if (partyActorId && partyActorId === actorId) {
     const campaignId = toId(party.campaignId);
     const carrier = toId(party.carrierCharacterId) ?? [...(ctx.actorToDdb?.values() ?? [])][0] ?? null;
     if (!campaignId || !carrier) return null;
