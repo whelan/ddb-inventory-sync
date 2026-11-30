@@ -107,6 +107,15 @@ test('a pinned definition wins over the item name: a Danish shop name still adds
   assert.deepEqual(ddb().inventory.map((r) => [r.definitionId, r.quantity]), [[5, 1]], 'Longsword by its pinned definition');
 });
 
+test('party actor setting given as a UUID (Actor.<id>) still makes that actor the party', async () => {
+  F.set(MODULE_ID, 'partyActorId', 'Actor.party');
+  try {
+    assert.equal(api.targetFor(game.actors.get('party'))?.kind, 'party');
+  } finally {
+    F.set(MODULE_ID, 'partyActorId', 'party');
+  }
+});
+
 test('readParty: the party inventory and purse on D&D Beyond, read-only', async () => {
   const stash = game.actors.get('party');
   await stash.createItem(potion(2));

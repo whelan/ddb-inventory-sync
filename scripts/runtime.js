@@ -89,7 +89,8 @@ const skipped = (options) => !!options?.[SKIP_OPTION]?.skip;
 
 function partyConfig() {
   return {
-    actorId: setting('partyActorId') || null,
+    // The bare id or the UUID Foundry copies ("Actor.<id>").
+    actorId: String(setting('partyActorId') ?? '').trim().replace(/^Actor\./, '') || null,
     campaignId: setting('partyCampaignId') || foreignSetting('ddb-sync', 'campaignId') || null,
     carrierCharacterId: setting('partyCarrierCharacterId') || null
   };
