@@ -92,9 +92,45 @@ function unidentifiedName(itemData) {
   return String(itemData?.system?.unidentified?.name || itemData?.name || 'Unidentified item');
 }
 
-/** Plain-text description for a custom item, trimmed to what D&D Beyond accepts. */
+const TAG = /<(\/?)([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+
+function isHiddenSecret(attributes) {
+  const m = attributes.match(/(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/i);
+  const classes = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').toLowerCase().split(/\s+/);
+  return classes.includes('secret') && !classes.includes('revealed');
+}
+
+/**
+ * The HTML without what Foundry hides from players: comments and "secret" sections (DM notes)
+ * that are not revealed. A section that is never closed hides the rest, so broken HTML
+ * sends too little rather than too much.
+ */
+export function withoutSecrets(html) {
+  const text = String(html ?? '').replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  let out = '';
+  let kept = 0; // text up to here is dealt with
+  let hidden = null; // the open secret element: { name, depth }
+  for (const m of text.matchAll(TAG)) {
+    const [tag, close, rawName, attributes] = m;
+    const name = rawName.toLowerCase();
+    if (hidden) {
+      if (name !== hidden.name) continue;
+      hidden.depth += close ? -1 : 1;
+      if (hidden.depth === 0) {
+        hidden = null;
+        kept = m.index + tag.length;
+      }
+    } else if (!close && isHiddenSecret(attributes)) {
+      out += text.slice(kept, m.index);
+      hidden = { name, depth: 1 };
+    }
+  }
+  return hidden ? out : out + text.slice(kept);
+}
+
+/** Plain-text description for a custom item, without DM notes, trimmed to what D&D Beyond accepts. */
 export function plainDescription(html, max = 2000) {
-  return String(html ?? '')
+  return withoutSecrets(html)
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n\n')
     .replace(/<[^>]+>/g, '')

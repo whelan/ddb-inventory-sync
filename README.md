@@ -81,6 +81,7 @@ player's character, store that player's cookie in the GM browser (never in world
    that carries another name (a Danish shop name) syncs as the right item once that result is
    pinned in `flags['ddb-inventory-sync'].definition`.
 4. Otherwise a **custom item** (name, description, cost, weight) — or skip, by setting.
+   Secret sections in the description (DM notes) are left out, unless they are revealed in Foundry.
 
 An **unidentified** item goes as a custom item under its unidentified name (no price, never its
 real definition), and becomes the real item when it is identified. A non-stackable stack

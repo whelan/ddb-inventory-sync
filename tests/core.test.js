@@ -913,3 +913,34 @@ test('ProxyClient marks a non-2xx answer as failed and times out', async () => {
   });
   await assert.rejects(slow.call(1, 'read'), /timed out/);
 });
+
+test('plainDescription leaves out Foundry secret sections (DM notes)', () => {
+  const plain = plainDescription;
+  // Different attribute orders.
+  assert.equal(plain('<section class="secret" id="secret-a"><p>DM note</p></section><p>A brass bird.</p>'), 'A brass bird.');
+  assert.equal(plain('<p>A club.</p><section id="secret-b" class="secret"><p>note</p></section>'), 'A club.');
+  assert.equal(plain("<p>a</p><SECTION style='x' class='note secret'>hidden</SECTION><p>b</p>"), 'a\n\nb');
+  // Several sections, and elements of the same kind inside one.
+  assert.equal(plain('<section class="secret">x</section>a<section class="secret">y</section>'), 'a');
+  assert.equal(plain('<section class="secret">x<section>y</section>z</section>a'), 'a');
+  // A ">" inside an attribute or a comment does not end the hiding.
+  assert.equal(plain('<section title="a > b" class="secret">x</section>a'), 'a');
+  assert.equal(plain('a<!-- <b>note</b> hidden -->b'), 'ab');
+  // Broken HTML hides too much rather than too little.
+  assert.equal(plain('<p>a</p><section class="secret">x<p>y</p>'), 'a');
+  // Revealed to the players in Foundry: sent, but a hidden one inside it is not.
+  assert.equal(plain('<section class="secret revealed">x<section class="secret">y</section></section>'), 'x');
+  // An ordinary section, or a class that only contains the word, stays.
+  assert.equal(plain('<section class="secretary">a</section><section>b</section>'), 'ab');
+});
+
+test('planCreate: a custom item never carries the DM notes, for a character or the party', () => {
+  const item = { _id: 'i9', name: 'Test Dagger', type: 'weapon', system: { quantity: 1, description: { value: '<section id="s" class="secret"><p>hidden bonus</p></section><p>A plain blade.</p>' } } };
+  for (const kind of ['character', 'party']) {
+    const { op } = planCreate(item, { kind, characterId: 1, container: { id: 1, typeId: 1 } }, { definition: null });
+    assert.equal(op.custom.description, 'A plain blade.');
+    assert.ok(!JSON.stringify(op).includes('hidden bonus'));
+  }
+  const unidentified = { ...item, system: { ...item.system, identified: false, unidentified: { name: 'Dagger', description: 'Dull.<section class="secret">Cursed</section>' } } };
+  assert.equal(planCreate(unidentified, { kind: 'character', characterId: 1 }, { definition: null }).op.custom.description, 'Dull.');
+});
